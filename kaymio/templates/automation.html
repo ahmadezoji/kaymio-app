@@ -77,6 +77,9 @@
       }
       .field textarea { min-height: 84px; resize: vertical; }
       .field .help { font-size: 0.75rem; color: #64748b; margin-top: 4px; }
+      .collapsible > summary { cursor: pointer; color: #cbd5e1; font-weight: 600; padding: 6px 0; }
+      .collapsible > summary:hover { color: #e2e8f0; }
+      .collapsible[open] > summary { margin-bottom: 8px; }
       .weekdays { display: flex; flex-wrap: wrap; gap: 6px 14px; }
       .weekday { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: #cbd5e1; cursor: pointer; }
       .weekday input { width: auto; }
@@ -597,8 +600,11 @@
           <div class="table-wrap"><table>
             <thead><tr><th>Source</th><th>Last run</th><th>Keywords</th><th>Collected → filtered → shortlist → suggested</th><th>Ranking</th></tr></thead>
             <tbody>${runRow("amazon")}${runRow("aliexpress")}</tbody></table></div>
-          ${recent ? `<div class="table-wrap" style="margin-top:12px;"><table>
-            <thead><tr><th>Recently scored</th><th>Score</th><th>Why / rejection</th></tr></thead><tbody>${recent}</tbody></table></div>` : ""}`;
+          ${recent ? `<details class="collapsible" style="margin-top:12px;">
+            <summary>Recently scored products (${(data.recent_evaluations || []).length})</summary>
+            <div class="table-wrap"><table>
+              <thead><tr><th>Product</th><th>Score</th><th>Why / rejection</th></tr></thead><tbody>${recent}</tbody></table></div>
+          </details>` : ""}`;
       }
 
       async function loadSmartDiscovery() {
