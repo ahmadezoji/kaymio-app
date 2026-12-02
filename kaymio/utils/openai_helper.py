@@ -653,6 +653,47 @@ def _generate_response_text(
         return None
 
 
+def generate_json_with_usage(
+    system_prompt: str,
+    user_prompt: str,
+    *,
+    model: str,
+    max_output_tokens: int,
+    temperature: float = 0.3,
+) -> Tuple[Optional[Any], int, int]:
+    """One Responses API call that must answer JSON.
+
+    Returns ``(parsed_json_or_None, input_tokens, output_tokens)`` so callers can
+    track cost. Never raises; ``(None, 0, 0)`` when OpenAI is unavailable.
+    """
+    try:
+        client = _get_client()
+    except RuntimeError:
+        return None, 0, 0
+    try:
+        response = client.responses.create(
+            model=model,
+            temperature=temperature,
+            max_output_tokens=max_output_tokens,
+            input=[
+                {"role": "system", "content": [{"type": "input_text", "text": system_prompt}]},
+                {"role": "user", "content": [{"type": "input_text", "text": user_prompt}]},
+            ],
+        )
+    except Exception as exc:  # pragma: no cover - network/runtime guard
+        logger.exception("OpenAI JSON request failed: %s", exc)
+        return None, 0, 0
+    usage = getattr(response, "usage", None)
+    input_tokens = int(getattr(usage, "input_tokens", 0) or 0)
+    output_tokens = int(getattr(usage, "output_tokens", 0) or 0)
+    try:
+        data = json.loads(_strip_code_fences(getattr(response, "output_text", "") or ""))
+    except ValueError:
+        logger.warning("OpenAI JSON request returned non-JSON output.")
+        data = None
+    return data, input_tokens, output_tokens
+
+
 def extract_concept_from_text(title: str, description: str, extra_text: str) -> Dict[str, str]:
     """Use OpenAI to polish a Pinterest-friendly title/description."""
 

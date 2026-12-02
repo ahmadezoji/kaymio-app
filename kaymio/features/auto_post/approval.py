@@ -11,7 +11,7 @@ import datetime as dt
 import html
 import logging
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from kaymio.database.auto_post import (
     STATUS_EXPIRED,
@@ -83,6 +83,20 @@ def _uses_ai_image(candidate: Dict[str, Any]) -> bool:
     return bool((candidate.get("content") or {}).get("use_ai_image"))
 
 
+def _discovery_lines(discovery: Dict[str, Any]) -> List[str]:
+    """Smart Discovery block: score, mode and the AI's reasoning (empty for classic discovery)."""
+    if not discovery:
+        return []
+    esc = html.escape
+    score = discovery.get("score")
+    headline = f"🧠 <b>Score {score}/100</b>" if score is not None else "🧠 <b>Formula pick</b> (AI score unavailable)"
+    lines = [f"{headline} · {esc(str(discovery.get('mode_label') or ''))}"]
+    for icon, key in (("✨", "why"), ("🛠", "problem"), ("🎣", "hook")):
+        if discovery.get(key):
+            lines.append(f"{icon} {esc(str(discovery[key]))}")
+    return lines + [""]
+
+
 def build_approval_caption(candidate: Dict[str, Any]) -> str:
     product = candidate.get("product_data") or {}
     content = candidate.get("content") or {}
@@ -122,6 +136,7 @@ def build_approval_caption(candidate: Dict[str, Any]) -> str:
         f"🏷 {esc(str(product.get('category') or 'Uncategorized'))} · {id_label} {esc(candidate['asin'])}",
         f"🔗 {esc(str(candidate.get('product_url') or ''))}",
         "",
+        *_discovery_lines(content.get("discovery") or {}),
     ]
     summary = _approval_summary(len(content.get("image_urls") or []))
 

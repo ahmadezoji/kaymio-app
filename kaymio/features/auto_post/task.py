@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional, Sequence
+from typing import Dict, Optional, Sequence
 
 from kaymio.database.auto_post import (
     create_candidate,
@@ -13,8 +13,9 @@ from kaymio.database.auto_post import (
 from kaymio.features.auto_post import config
 from kaymio.features.auto_post.approval import notify, send_approval_request
 from kaymio.features.auto_post.content import generate_auto_post_content
-from kaymio.features.auto_post.catalog import load_website_catalog
+from kaymio.features.catalog import load_website_catalog
 from kaymio.features.auto_post.discovery import DiscoveryCriteria, find_top_trending_products
+from kaymio.features.smart_discovery import DiscoveryInsight
 from kaymio.features.events import PromoEvent, get_active_event
 from kaymio.integrations.amazon.amazon_crawler import AmazonProduct
 from kaymio.integrations.telegram import get_telegram_settings
@@ -70,6 +71,7 @@ def propose_products(
     image_count: int,
     website_boost_prompt: str,
     event: Optional[PromoEvent] = None,
+    insights: Optional[Dict[str, DiscoveryInsight]] = None,
 ) -> int:
     """Shared by every source: expire old suggestions, then send each product for approval.
 
@@ -82,7 +84,11 @@ def propose_products(
     for product in products:
         try:
             propose_product(
-                product, image_count=image_count, website_boost_prompt=website_boost_prompt, event=event
+                product,
+                image_count=image_count,
+                website_boost_prompt=website_boost_prompt,
+                event=event,
+                insight=(insights or {}).get(product.asin),
             )
             sent += 1
         except Exception:
@@ -98,6 +104,7 @@ def propose_product(
     image_count: int,
     website_boost_prompt: str,
     event: Optional[PromoEvent] = None,
+    insight: Optional[DiscoveryInsight] = None,
 ) -> None:
     """Write the copy, store the candidate and ask on Telegram."""
     content = generate_auto_post_content(
@@ -108,6 +115,8 @@ def propose_product(
         include_ai_image_concept=config.AI_IMAGE_ENABLED,
         event=event,
     )
+    if insight:
+        content.discovery = insight.to_dict()
     candidate = create_candidate(
         asin=product.asin,
         title=product.title,

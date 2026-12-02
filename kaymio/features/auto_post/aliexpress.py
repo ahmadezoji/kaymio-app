@@ -19,10 +19,11 @@ from kaymio.config import TRUTHY_VALUES
 from kaymio.database.auto_post import known_candidate_asins
 from kaymio.features.auto_post import config
 from kaymio.features.auto_post.approval import notify
-from kaymio.features.auto_post.catalog import WebsiteCatalog, load_website_catalog, rotate
+from kaymio.features.catalog import WebsiteCatalog, load_website_catalog, rotate
 from kaymio.features.auto_post.ranking import ai_rerank, aliexpress_score, prefer_discounts
 from kaymio.features.auto_post.task import propose_products
 from kaymio.features.events import get_active_event
+from kaymio.features.smart_discovery.candidates import Candidate
 from kaymio.integrations.aliexpress import (
     AliExpressApiError,
     AliExpressClient,
@@ -112,14 +113,14 @@ def find_top_aliexpress_products(
     base_queries = rotate([query for query in criteria.queries if query not in criteria.priority_queries])
     for query in list(criteria.priority_queries) + base_queries[: max(1, criteria.queries_per_run)]:
         try:
-            items = _search(client, query, criteria)
+            items = search_products(client, query, criteria)
         except AliExpressApiError as exc:
             logger.warning("AliExpress query %r failed: %s", query, exc)
             continue
         logger.info("AliExpress query %r returned %d products", query, len(items))
         for rank, item in enumerate(items, start=1):
             product = product_from_api(item, query=query, rank=rank)
-            if product is None or product.asin in excluded or not _passes(product, criteria):
+            if product is None or product.asin in excluded or not product_passes(product, criteria):
                 continue
             if catalog.has_similar_title(product.title):
                 continue
@@ -134,7 +135,56 @@ def find_top_aliexpress_products(
     return ranked[:limit]
 
 
-def _search(client: AliExpressClient, query: str, criteria: AliExpressCriteria) -> List[Dict[str, Any]]:
+def collect_aliexpress_candidates(
+    queries: Sequence[str],
+    criteria: AliExpressCriteria,
+    client: AliExpressClient,
+    *,
+    limit: int,
+) -> List[Candidate]:
+    """Smart Discovery adapter: API search results that pass the task's filters (no AI)."""
+    candidates: List[Candidate] = []
+    for query in queries:
+        if len(candidates) >= limit:
+            break
+        try:
+            items = search_products(client, query, criteria)
+        except AliExpressApiError as exc:
+            logger.info("Smart discovery: AliExpress query %r failed: %s", query, exc)
+            continue
+        for rank, item in enumerate(items, start=1):
+            product = product_from_api(item, query=query, rank=rank)
+            if product is None or not product_passes(product, criteria):
+                continue
+            candidates.append(Candidate(
+                source="aliexpress",
+                product_id=product.asin,
+                title=product.title,
+                price=product.price,
+                query=query,
+                rank=rank,
+                list_size=len(items),
+                orders=product.orders,
+                positive_rate=product.positive_rate,
+                commission_rate=product.commission_rate,
+                list_price=product.list_price,
+                base_score=aliexpress_score(product.orders, product.positive_rate, product.commission_rate),
+                product=product,
+            ))
+    return candidates[:limit]
+
+
+def configured_aliexpress_client() -> AliExpressClient:
+    """The API client, or RuntimeError when the app key/secret are missing."""
+    client = get_aliexpress_client()
+    if not client.settings.is_configured:
+        raise RuntimeError("AliExpress is not configured (ALIEXPRESS_APP_KEY / ALIEXPRESS_APP_SECRET).")
+    if not client.settings.tracking_id:
+        logger.warning("ALIEXPRESS_TRACKING_ID is empty: links may not be credited to your tracking id.")
+    return client
+
+
+def search_products(client: AliExpressClient, query: str, criteria: AliExpressCriteria) -> List[Dict[str, Any]]:
     # A purely numeric line is treated as an AliExpress category id.
     search = {"category_ids": query} if query.isdigit() else {"keywords": query}
     if USE_HOT_PRODUCTS:
@@ -153,7 +203,7 @@ def _search(client: AliExpressClient, query: str, criteria: AliExpressCriteria) 
     return sorted(items, key=lambda item: _int(item.get("lastest_volume")) or 0, reverse=True)
 
 
-def _passes(product: AmazonProduct, criteria: AliExpressCriteria) -> bool:
+def product_passes(product: AmazonProduct, criteria: AliExpressCriteria) -> bool:
     if not product.is_publishable:
         return False
     if any(word in product.title.lower() for word in EXCLUDED_TITLE_WORDS):
@@ -230,11 +280,7 @@ def _percent(value: Any) -> Optional[float]:
 def run_aliexpress_auto_post(settings: TaskSettings) -> None:
     if not get_telegram_settings().is_configured:
         raise RuntimeError("Telegram is not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID).")
-    client = get_aliexpress_client()
-    if not client.settings.is_configured:
-        raise RuntimeError("AliExpress is not configured (ALIEXPRESS_APP_KEY / ALIEXPRESS_APP_SECRET).")
-    if not client.settings.tracking_id:
-        logger.warning("ALIEXPRESS_TRACKING_ID is empty: links may not be credited to your tracking id.")
+    client = configured_aliexpress_client()
 
     options = settings.options
     event = get_active_event()

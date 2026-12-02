@@ -11,6 +11,11 @@ from kaymio.database.promo_events import delete_promo_event, list_promo_events, 
 from kaymio.features.events import build_preset, get_active_event, list_presets, validate_event_payload
 from kaymio.database.auto_post import STATUS_FAILED, get_candidate, list_candidates
 from kaymio.features.auto_post import start_publish
+from kaymio.features.smart_discovery.monitoring import dashboard as smart_discovery_dashboard
+from kaymio.features.smart_discovery.settings import (
+    reset_settings as reset_smart_discovery_settings,
+    save_settings as save_smart_discovery_settings,
+)
 from kaymio.integrations.crawl4ai import Crawl4AIError, get_crawl4ai_client
 from kaymio.integrations.telegram import TelegramApiError, get_telegram_bot, get_telegram_settings
 from kaymio.tasks.scheduler import (
@@ -191,3 +196,25 @@ def api_delete_event(event_id: int):
     if not delete_promo_event(event_id):
         return jsonify({"error": "Event not found."}), 404
     return jsonify({"ok": True})
+
+
+# --------------------------------------------------------------------------- #
+# Smart Discovery
+# --------------------------------------------------------------------------- #
+@automation_bp.route("/smart-discovery", methods=["GET"])
+def api_smart_discovery():
+    return jsonify(smart_discovery_dashboard())
+
+
+@automation_bp.route("/smart-discovery", methods=["PUT"])
+def api_update_smart_discovery():
+    try:
+        settings = save_smart_discovery_settings(request.get_json(silent=True) or {})
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"settings": settings.to_dict()})
+
+
+@automation_bp.route("/smart-discovery", methods=["DELETE"])
+def api_reset_smart_discovery():
+    return jsonify({"settings": reset_smart_discovery_settings().to_dict()})

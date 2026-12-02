@@ -46,6 +46,8 @@ class AutoPostContent:
     event_name: str = ""
     event_line: str = ""  # e.g. "🖤 Black Friday deal: -35% off"
     event_category: str = ""  # extra website category, e.g. "Black Friday Deals"
+    # Smart Discovery result (score, mode, why, problem, hook); empty for classic discovery.
+    discovery: Dict[str, Any] = field(default_factory=dict)
     # Set from the "Use AI image" toggle on the Telegram approval message (off by default).
     use_ai_image: bool = False
 

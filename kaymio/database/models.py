@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -348,3 +349,37 @@ class PromoEvent(Base):
     source: Mapped[str] = mapped_column(String(32), default="manual")  # manual | preset | ai
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow)
     updated_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow, onupdate=_utcnow)
+
+
+class ProductEvaluation(Base):
+    """AI + formula score of a discovered product, kept so a product is never analysed twice."""
+
+    __tablename__ = "product_evaluations"
+    __table_args__ = (UniqueConstraint("source", "product_id", name="uq_product_evaluation"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(16))  # amazon | aliexpress
+    product_id: Mapped[str] = mapped_column(String(32))  # ASIN or AliExpress id
+    title: Mapped[str | None] = mapped_column(Text)
+    mode: Mapped[str] = mapped_column(String(32))
+    total_score: Mapped[int] = mapped_column(Integer, default=0)
+    scores: Mapped[str | None] = mapped_column(Text)  # JSON: per-criterion points
+    insight: Mapped[str | None] = mapped_column(Text)  # JSON: why / problem / hook
+    rejected: Mapped[bool] = mapped_column(Boolean, default=False)
+    reject_reason: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow, index=True)
+
+
+class AiUsageLog(Base):
+    """One row per AI request made by background features, for cost tracking and budgets."""
+
+    __tablename__ = "ai_usage_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    feature: Mapped[str] = mapped_column(String(64))  # e.g. smart_discovery.keywords
+    model: Mapped[str] = mapped_column(String(64))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow, index=True)

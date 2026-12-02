@@ -5,9 +5,11 @@ import logging
 import os
 from dataclasses import dataclass
 from typing import Iterable, List, Optional, Sequence, Tuple
+from urllib.parse import quote_plus
 
-from kaymio.features.auto_post.catalog import WebsiteCatalog, rotate
+from kaymio.features.catalog import WebsiteCatalog, rotate
 from kaymio.features.auto_post.ranking import ai_rerank, amazon_listing_score, prefer_discounts
+from kaymio.features.smart_discovery.candidates import Candidate
 from kaymio.integrations.amazon.amazon_api import build_affiliate_link, fetch_product_from_canopy
 from kaymio.integrations.amazon.amazon_crawler import (
     AmazonCrawlError,
@@ -20,6 +22,8 @@ from kaymio.integrations.amazon.amazon_crawler import (
 from kaymio.integrations.crawl4ai import Crawl4AIError
 
 logger = logging.getLogger(__name__)
+
+AMAZON_SEARCH_URL = "https://www.amazon.com/s?k={query}"
 
 
 @dataclass(frozen=True)
@@ -79,7 +83,7 @@ def find_top_trending_products(
     for fetches, (_, item, source_url) in enumerate(pool):
         if len(products) >= wanted or fetches >= max_fetches:
             break
-        product = _load_product(item, source_url, criteria.canopy_fallback)
+        product = load_product(item, source_url, criteria.canopy_fallback)
         if product and _product_passes(product, criteria) and not catalog.has_similar_title(product.title):
             products.append(product)
     if criteria.prefer_discount:
@@ -110,7 +114,7 @@ def _product_passes(product: AmazonProduct, criteria: DiscoveryCriteria) -> bool
     return True
 
 
-def _load_product(item: AmazonListingItem, source_url: str, canopy_fallback: bool) -> Optional[AmazonProduct]:
+def load_product(item: AmazonListingItem, source_url: str, canopy_fallback: bool) -> Optional[AmazonProduct]:
     product: Optional[AmazonProduct] = None
     try:
         product = fetch_product(item.asin, marketplace_url=source_url)
@@ -159,3 +163,44 @@ def _fill_from_canopy(item: AmazonListingItem, product: Optional[AmazonProduct])
     if not product.description and not product.bullets:
         product.description = str(canopy.get("description") or "")
     return product
+
+
+# --------------------------------------------------------------------------- #
+# Smart Discovery adapters
+# --------------------------------------------------------------------------- #
+def collect_amazon_candidates(queries: Sequence[str], extra_lists: Sequence[str], *, limit: int) -> List[Candidate]:
+    """Keyword search pages first, then the given lists, until ``limit`` candidates (no AI)."""
+    urls = [AMAZON_SEARCH_URL.format(query=quote_plus(query)) for query in queries] + list(extra_lists)
+    candidates: List[Candidate] = []
+    for url in urls:
+        if len(candidates) >= limit:
+            break
+        try:
+            listing = fetch_listing(url)
+        except (AmazonCrawlError, Crawl4AIError) as exc:
+            logger.info("Smart discovery: skipping Amazon page %s: %s", url, exc)
+            continue
+        candidates.extend(
+            Candidate(
+                source="amazon",
+                product_id=item.asin,
+                title=item.title,
+                price=item.price,
+                query=url,
+                rank=item.rank,
+                list_size=len(listing),
+                rating=item.rating,
+                review_count=item.review_count,
+                base_score=amazon_listing_score(item, url, len(listing)),
+                listing_item=item,
+            )
+            for item in listing
+        )
+    return candidates[:limit]
+
+
+def hydrate_amazon_candidate(candidate: Candidate, *, canopy_fallback: bool) -> Optional[AmazonProduct]:
+    """Open the product page of a selected candidate (images, bullets, price)."""
+    if candidate.listing_item is None:
+        return None
+    return load_product(candidate.listing_item, candidate.query, canopy_fallback)

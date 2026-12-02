@@ -146,6 +146,23 @@
         <div id="event-list"><div class="empty-state">Loading…</div></div>
       </div>
 
+      <div class="panel" id="smart-panel">
+        <div class="task-head">
+          <h2>Smart discovery</h2>
+          <div class="actions-row">
+            <button class="btn btn-primary" id="smart-save-btn">Save</button>
+            <button class="btn" id="smart-reset-btn">Reset to .env defaults</button>
+          </div>
+        </div>
+        <p class="muted">Engine settings shared by the "Smart discovery" tasks above (each has its own on/off and
+          schedule). Looks for surprising, useful, shareable products: rotates discovery modes, collects
+          100-200 candidates without AI, then scores only the top few in one cheap AI request (keywords: one
+          request per day). Stops using AI when the daily budget is reached.</p>
+        <div id="smart-settings"><div class="empty-state">Loading…</div></div>
+        <h2 style="margin-top:18px;">Monitoring</h2>
+        <div id="smart-monitoring"><div class="empty-state">Loading…</div></div>
+      </div>
+
       <div class="panel">
         <div class="task-head">
           <h2>Auto-post suggestions</h2>
@@ -521,8 +538,113 @@
         }
       });
 
+      // ---------------------------------------------------------- smart discovery
+      const smartSettingsEl = document.getElementById("smart-settings");
+      const smartMonitoringEl = document.getElementById("smart-monitoring");
+      const SMART_NUMBERS = [
+        ["min_score", "Minimum score (0-100)", 1, "Only products scoring at least this are suggested."],
+        ["candidate_limit", "Candidates collected per run", 1, "Gathered and filtered without AI."],
+        ["shortlist_size", "AI shortlist size", 1, "Only these go to the single AI scoring request."],
+        ["relaxed_min_reviews", "Min reviews (new products)", 1, "Lower floor so promising new releases can qualify."],
+        ["daily_budget_usd", "Daily AI budget (USD)", 0.01, "AI steps are skipped once it's reached."],
+      ];
+
+      function renderSmartSettings(data) {
+        const st = data.settings;
+        const toggles = [["use_pinterest_trends", "Use Pinterest trends"]]
+          .map(([name, label]) => `<label class="weekday"><input type="checkbox" data-smart="${name}" ${st[name] ? "checked" : ""} /> ${label}</label>`)
+          .join("");
+        const weights = data.modes.map((mode) => `
+          <div class="field"><label title="${esc(mode.brief)}">${esc(mode.label)} (%)</label>
+            <input type="number" min="0" max="100" data-weight="${esc(mode.key)}" value="${esc(st.mode_weights[mode.key] ?? 0)}" /></div>`).join("");
+        const numbers = SMART_NUMBERS.map(([name, label, step, help]) => `
+          <div class="field"><label>${esc(label)}</label>
+            <input type="number" step="${step}" min="0" data-smart="${name}" value="${esc(st[name])}" />
+            <div class="help">${esc(help)}</div></div>`).join("");
+        smartSettingsEl.innerHTML = `
+          <div class="weekdays" style="margin:10px 0;">${toggles}</div>
+          <div class="fields">${weights}</div>
+          <div class="fields">${numbers}
+            <div class="field"><label>AI model</label><input type="text" data-smart="ai_model" value="${esc(st.ai_model)}" />
+              <div class="help">Keep a cheap model (e.g. gpt-4o-mini).</div></div>
+          </div>`;
+      }
+
+      function renderSmartMonitoring(data) {
+        const today = data.usage.today, month = data.usage.last_30_days, ev = data.evaluations_7d;
+        const runRow = (source) => {
+          const run = data.last_runs[source] || {};
+          if (!run.at) return `<tr><td>${source}</td><td colspan="4" class="meta">No smart run yet.</td></tr>`;
+          return `<tr><td>${source}</td><td>${fmtDate(run.at + "Z")}<br /><span class="meta">${esc(run.mode)} · keywords: ${esc(run.keyword_origin)}${run.pinterest_trends ? ` · ${run.pinterest_trends} Pinterest trends` : ""}</span></td>
+            <td class="meta">${esc((run.keywords || []).join(", "))}</td>
+            <td>${run.collected ?? 0} → ${run.prefiltered ?? 0} → ${run.shortlisted ?? 0} → <b>${(run.recommended || []).length}</b>
+              <br /><span class="meta">AI scored ${run.ai_evaluated ?? 0}, reused ${run.reused ?? 0}, rejected ${run.rejected ?? 0}</span></td>
+            <td><span class="badge ${run.ranking === "ai" ? "ok" : ""}">${esc(run.ranking || "")}</span></td></tr>`;
+        };
+        const reasons = (ev.top_reject_reasons || []).map((r) => `${esc(r.reason)} (${r.count})`).join(", ") || "—";
+        const decisions = Object.entries(data.decisions || {}).map(([k, v]) => `${esc(k.replace("_", " "))}: ${v}`).join(" · ") || "—";
+        const recent = (data.recent_evaluations || []).map((e) => `
+          <tr><td>${esc(e.title || e.product_id)}<br /><span class="meta">${esc(e.source)} · ${esc(e.mode)}</span></td>
+            <td><b>${e.total_score}</b></td>
+            <td class="meta">${e.rejected ? `<span style="color:#fca5a5;">${esc(e.reject_reason)}</span>` : esc((e.insight || {}).why || "")}</td></tr>`).join("");
+        smartMonitoringEl.innerHTML = `
+          <div class="meta" style="margin-bottom:10px;">
+            AI today: <b>${today.requests}</b> requests · <b>$${today.cost_usd.toFixed(4)}</b>
+            (budget left $${data.usage.budget_left_today_usd.toFixed(4)}) · last 30 days: $${month.cost_usd.toFixed(4)} in ${month.requests} requests<br />
+            Last 7 days: ${ev.evaluated} products scored, ${ev.rejected} rejected · top reasons: ${reasons}<br />
+            Telegram decisions on smart suggestions: ${decisions}
+          </div>
+          <div class="table-wrap"><table>
+            <thead><tr><th>Source</th><th>Last run</th><th>Keywords</th><th>Collected → filtered → shortlist → suggested</th><th>Ranking</th></tr></thead>
+            <tbody>${runRow("amazon")}${runRow("aliexpress")}</tbody></table></div>
+          ${recent ? `<div class="table-wrap" style="margin-top:12px;"><table>
+            <thead><tr><th>Recently scored</th><th>Score</th><th>Why / rejection</th></tr></thead><tbody>${recent}</tbody></table></div>` : ""}`;
+      }
+
+      async function loadSmartDiscovery() {
+        try {
+          const data = await api("/smart-discovery");
+          renderSmartSettings(data);
+          renderSmartMonitoring(data);
+        } catch (err) {
+          smartSettingsEl.innerHTML = `<div class="empty-state">${esc(err.message)}</div>`;
+        }
+      }
+
+      function collectSmartSettings() {
+        const payload = { mode_weights: {} };
+        smartSettingsEl.querySelectorAll("[data-smart]").forEach((el) => {
+          payload[el.dataset.smart] = el.type === "checkbox" ? el.checked : el.value;
+        });
+        smartSettingsEl.querySelectorAll("[data-weight]").forEach((el) => {
+          payload.mode_weights[el.dataset.weight] = el.value;
+        });
+        return payload;
+      }
+
+      document.getElementById("smart-save-btn").addEventListener("click", async () => {
+        try {
+          await api("/smart-discovery", { method: "PUT", body: JSON.stringify(collectSmartSettings()) });
+          flash("Smart discovery settings saved.", "success");
+          await loadSmartDiscovery();
+        } catch (err) {
+          flash(err.message, "error");
+        }
+      });
+
+      document.getElementById("smart-reset-btn").addEventListener("click", async () => {
+        try {
+          await api("/smart-discovery", { method: "DELETE" });
+          flash("Smart discovery reset to .env defaults.", "success");
+          await loadSmartDiscovery();
+        } catch (err) {
+          flash(err.message, "error");
+        }
+      });
+
       loadTasks();
       loadEvents();
+      loadSmartDiscovery();
       loadCandidates();
     </script>
   </body>
