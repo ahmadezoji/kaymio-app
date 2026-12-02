@@ -23,9 +23,11 @@ from kaymio.integrations.amazon.amazon_api import (
     fetch_product_from_canopy,
     with_current_store_tag,
 )
+from kaymio.integrations.aliexpress.links import shareable_affiliate_link
 from kaymio.utils.gemeni_api_helper import edit_image as edit_image_with_gemini, generate_video_from_image as generate_video_with_gemini
 from kaymio.utils.image_generation_config import build_image_generation_options, resolve_image_generation_choice
 from kaymio.integrations.instagram.instagram_api_helper import (
+    MESSAGE_TEXT_LIMIT as INSTAGRAM_MESSAGE_TEXT_LIMIT,
     get_latest_instagram_media_id,
     publish_instagram_post,
     publish_random_profile_story,
@@ -375,19 +377,35 @@ def _reply_entry_for_instagram_media(media_id: str) -> Dict[str, str]:
     return merged_entry
 
 
+def _reply_affiliate_link(route_entry: Dict[str, Any]) -> str:
+    """The link to send for a saved route: current Amazon store id, short AliExpress link."""
+    link = with_current_store_tag(str(route_entry.get("affiliate_link") or "").strip())
+    source, _, product_id = str(route_entry.get("product_id") or "").partition(":")
+    if source == "aliexpress":
+        link = shareable_affiliate_link(link, product_id)
+    return link
+
+
 def _build_instagram_affiliate_reply(route_entry: Dict[str, Any]) -> str:
+    """Title, affiliate link and website link, fitted to Instagram's limit without cutting a link."""
     title = str(route_entry.get("title") or "").strip()
-    # Saved links may carry an old Amazon store id; always reply with the current one.
-    affiliate_link = with_current_store_tag(str(route_entry.get("affiliate_link") or "").strip())
+    affiliate_link = _reply_affiliate_link(route_entry)
     product_url = str(route_entry.get("product_url") or "").strip()
-    parts: List[str] = []
-    if title:
-        parts.append(title)
-    if affiliate_link:
-        parts.append(affiliate_link)
-    if product_url:
-        parts.append(f"You can also find it on our website:\n{product_url}")
-    return "\n\n".join(part for part in parts if part)
+    website = f"You can also find it on our website:\n{product_url}" if product_url else ""
+    if len(affiliate_link) > INSTAGRAM_MESSAGE_TEXT_LIMIT - 50:
+        # Still too long to send whole: the website page has the same affiliate Buy button.
+        affiliate_link, website = (product_url, "") if product_url else ("", "")
+
+    def compose(*parts: str) -> str:
+        return "\n\n".join(part for part in parts if part)
+
+    reply = compose(title, affiliate_link, website)
+    if len(reply) > INSTAGRAM_MESSAGE_TEXT_LIMIT:
+        reply = compose(title, affiliate_link)
+    if len(reply) > INSTAGRAM_MESSAGE_TEXT_LIMIT:
+        room = max(0, INSTAGRAM_MESSAGE_TEXT_LIMIT - len(affiliate_link) - 3)
+        reply = compose(title[:room].rstrip(), affiliate_link)
+    return reply
 
 
 def _build_instagram_comment_public_acknowledgement(route_entry: Dict[str, Any]) -> str:

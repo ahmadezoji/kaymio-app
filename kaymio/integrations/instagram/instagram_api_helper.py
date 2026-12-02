@@ -20,6 +20,8 @@ INSTAGRAM_GRAPH_API_BASE = "https://graph.instagram.com/v21.0"
 MEDIA_PREFIX = "/media/"
 TEMPLATE_IMAGES_ROOT = Path(__file__).resolve().parents[1] / "template_images"
 PUBLISH_STATUS_TIMEOUT_SECONDS = 60
+# Instagram rejects longer DM / comment texts.
+MESSAGE_TEXT_LIMIT = 1000
 PUBLISH_STATUS_POLL_SECONDS = 3
 INSTAGRAM_ANALYTICS_CACHE_TTL_SECONDS = int(os.getenv("INSTAGRAM_ANALYTICS_CACHE_TTL_SECONDS", "180"))
 INSTAGRAM_ANALYTICS_MAX_MEDIA = int(os.getenv("INSTAGRAM_ANALYTICS_MAX_MEDIA", "15"))
@@ -458,7 +460,7 @@ def send_instagram_message(*, recipient_id: str, text: str) -> Dict[str, str]:
     return _post_instagram_message(
         {
             "recipient": {"id": recipient_id},
-            "message": {"text": text[:1000]},
+            "message": {"text": text[:MESSAGE_TEXT_LIMIT]},
         }
     )
 
@@ -468,7 +470,7 @@ def send_instagram_private_reply(*, comment_id: str, text: str) -> Dict[str, str
     return _post_instagram_message(
         {
             "recipient": {"comment_id": comment_id},
-            "message": {"text": text[:1000]},
+            "message": {"text": text[:MESSAGE_TEXT_LIMIT]},
         }
     )
 
@@ -480,7 +482,7 @@ def send_instagram_comment_reply(*, comment_id: str, text: str) -> Dict[str, str
     response = requests.post(
         f"{creds['graph_api_base']}/{comment_id}/replies",
         headers={"Authorization": f"Bearer {creds['access_token']}"},
-        json={"message": text[:1000]},
+        json={"message": text[:MESSAGE_TEXT_LIMIT]},
         timeout=30,
     )
     if response.status_code >= 400:

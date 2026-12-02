@@ -17,6 +17,7 @@ from kaymio.features.catalog import load_website_catalog
 from kaymio.features.auto_post.discovery import DiscoveryCriteria, find_top_trending_products
 from kaymio.features.smart_discovery import DiscoveryInsight
 from kaymio.features.events import PromoEvent, get_active_event
+from kaymio.integrations.aliexpress.links import shareable_affiliate_link
 from kaymio.integrations.amazon.amazon_crawler import AmazonProduct
 from kaymio.integrations.telegram import get_telegram_settings
 from kaymio.tasks import OptionField, ScheduledTask, TaskSettings, register_task
@@ -107,6 +108,9 @@ def propose_product(
     insight: Optional[DiscoveryInsight] = None,
 ) -> None:
     """Write the copy, store the candidate and ask on Telegram."""
+    if product.source == "aliexpress":
+        # Search results carry ~1,000-char tracking links; store and publish the short form.
+        product.affiliate_link = shareable_affiliate_link(product.affiliate_link, product.asin)
     content = generate_auto_post_content(
         product,
         image_count=image_count,
