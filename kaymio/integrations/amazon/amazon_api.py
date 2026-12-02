@@ -2,6 +2,7 @@ import os
 import re
 import requests
 from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 # ============ CONFIGURATION =============
 
@@ -38,6 +39,23 @@ def extract_asin(amazon_url: str) -> str:
 
 def build_affiliate_link(asin: str) -> str:
     return f"https://www.amazon.com/dp/{asin}?tag={STORE_ID}"
+
+
+def with_current_store_tag(url: str) -> str:
+    """Replace the ``tag=`` of an Amazon link with the current store id.
+
+    Links saved before the store id changed keep earning for the current account.
+    Non-Amazon links (and amzn.to short links, which carry no visible tag) are
+    returned unchanged.
+    """
+    parts = urlsplit(url or "")
+    host = parts.netloc.lower()
+    if not STORE_ID or "amazon." not in host:
+        return url
+    query = [(key, STORE_ID if key == "tag" else value) for key, value in parse_qsl(parts.query, keep_blank_values=True)]
+    if not any(key == "tag" for key, _ in query):
+        query.append(("tag", STORE_ID))
+    return urlunsplit(parts._replace(query=urlencode(query)))
 
 
 # ============ CANOPY API =============

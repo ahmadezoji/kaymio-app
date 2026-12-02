@@ -17,7 +17,12 @@ from dotenv import load_dotenv
 from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from kaymio.integrations.amazon.amazon_api import build_affiliate_link, extract_asin, fetch_product_from_canopy
+from kaymio.integrations.amazon.amazon_api import (
+    build_affiliate_link,
+    extract_asin,
+    fetch_product_from_canopy,
+    with_current_store_tag,
+)
 from kaymio.utils.gemeni_api_helper import edit_image as edit_image_with_gemini, generate_video_from_image as generate_video_with_gemini
 from kaymio.utils.image_generation_config import build_image_generation_options, resolve_image_generation_choice
 from kaymio.integrations.instagram.instagram_api_helper import (
@@ -372,7 +377,8 @@ def _reply_entry_for_instagram_media(media_id: str) -> Dict[str, str]:
 
 def _build_instagram_affiliate_reply(route_entry: Dict[str, Any]) -> str:
     title = str(route_entry.get("title") or "").strip()
-    affiliate_link = str(route_entry.get("affiliate_link") or "").strip()
+    # Saved links may carry an old Amazon store id; always reply with the current one.
+    affiliate_link = with_current_store_tag(str(route_entry.get("affiliate_link") or "").strip())
     product_url = str(route_entry.get("product_url") or "").strip()
     parts: List[str] = []
     if title:
