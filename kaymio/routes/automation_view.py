@@ -11,6 +11,8 @@ from kaymio.database.promo_events import delete_promo_event, list_promo_events, 
 from kaymio.features.events import build_preset, get_active_event, list_presets, validate_event_payload
 from kaymio.database.auto_post import STATUS_FAILED, get_candidate, list_candidates
 from kaymio.features.auto_post import start_publish
+from kaymio.database.story_history import list_recent_story_publishes
+from kaymio.features.story_picker import preview_selection as preview_story_selection
 from kaymio.features.smart_discovery.monitoring import dashboard as smart_discovery_dashboard
 from kaymio.features.smart_discovery.settings import (
     reset_settings as reset_smart_discovery_settings,
@@ -104,6 +106,47 @@ def api_run_task(task_key: str):
     if not run_task_now(task_key):
         return jsonify({"error": "This task is already running.", "task": _task_to_dict(task)}), 409
     return jsonify({"task": _task_to_dict(task)}), 202
+
+
+@automation_bp.route("/tasks/<task_key>/options/<option_name>/choices", methods=["GET"])
+def api_option_choices(task_key: str, option_name: str):
+    task, error = _get_task_or_404(task_key)
+    if error:
+        return error
+    field = next((f for f in task.option_fields if f.name == option_name), None)
+    if field is None:
+        return jsonify({"error": f"Unknown option '{option_name}'."}), 404
+    try:
+        return jsonify({"choices": field.load_choices()})
+    except Exception as exc:
+        logger.exception("Unable to load choices for %s.%s", task_key, option_name)
+        return jsonify({"error": f"Unable to load choices: {exc}"}), 502
+
+
+# --------------------------------------------------------------------------- #
+# Instagram stories: which products the filters pick, and what was posted
+# --------------------------------------------------------------------------- #
+@automation_bp.route("/instagram-stories/preview", methods=["POST"])
+def api_story_preview():
+    """Run the story filters as posted from the form (unsaved), without publishing anything."""
+    task, error = _get_task_or_404("instagram_story")
+    if error:
+        return error
+    raw = (request.get_json(silent=True) or {}).get("options") or {}
+    options = dict(resolve_settings(task).options)
+    try:
+        for field in task.option_fields:
+            if field.name in raw:
+                options[field.name] = field.coerce(raw[field.name])
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify(preview_story_selection(options))
+
+
+@automation_bp.route("/instagram-stories/recent", methods=["GET"])
+def api_story_recent():
+    limit = request.args.get("limit", default=30, type=int)
+    return jsonify({"items": list_recent_story_publishes(limit=limit)})
 
 
 @automation_bp.route("/auto-post/candidates", methods=["GET"])

@@ -63,7 +63,6 @@ from kaymio.integrations.youtube.youtube_api_helper import publish_short_video
 from kaymio.wordpress.wordpress_api_helper import (
     create_woocommerce_product,
     find_wordpress_nearest_category,
-    list_published_amazon_products,
     update_affiliate_links,
 )
 from kaymio.database import (
@@ -89,6 +88,13 @@ from kaymio.features.instagram_caption import (
     prepend_comment_reply_caption_cta,
 )
 from kaymio.integrations.telegram import start_telegram_updates
+from kaymio.database.instagram_state import load_scheduler_state
+from kaymio.database.story_history import record_story_publish
+from kaymio.features.story_picker import (
+    STORY_FILTER_FIELDS,
+    select_products as select_story_products,
+    to_story_candidate,
+)
 from kaymio.tasks import (
     OptionField,
     ScheduledTask,
@@ -475,87 +481,6 @@ def _resolve_story_source_image(entry: Dict[str, Any], feed_state: Dict[str, Any
     return {}
 
 
-def _scheduled_story_candidates_from_state() -> List[Dict[str, str]]:
-    state = load_app_state()
-    products = state.get("products", {}) or {}
-    candidates: List[Dict[str, str]] = []
-    for product_id, entry in products.items():
-        platforms = entry.get("platforms") or {}
-        instagram = platforms.get("instagram") or {}
-        website_state = platforms.get("website") or {}
-        feed_state = instagram.get("instagram_feed") or {}
-        if not feed_state:
-            continue
-        image_sources = _resolve_story_source_image(entry, feed_state)
-        compose_source = image_sources.get("compose_source") or ""
-        publish_source = image_sources.get("publish_source") or ""
-        if not compose_source or not publish_source:
-            continue
-        affiliate_link = str(
-            feed_state.get("affiliate_link")
-            or (platforms.get("website") or {}).get("affiliate_link")
-            or ""
-        )
-        candidates.append(
-            {
-                "product_id": str(product_id),
-                "title": str(feed_state.get("title") or ""),
-                "description": str(feed_state.get("description") or ""),
-                "caption": str(feed_state.get("caption") or ""),
-                "affiliate_link": affiliate_link,
-                "product_url": str(website_state.get("product_url") or ""),
-                "compose_source": compose_source,
-                "publish_source": publish_source,
-            }
-        )
-    return candidates
-
-
-def _scheduled_story_candidates_from_website() -> List[Dict[str, str]]:
-    """Every published kaymio.com product that links to Amazon and has an image."""
-    result = list_published_amazon_products()
-    if result.get("error"):
-        app.logger.warning("Unable to load WooCommerce products for scheduled stories: %s", result["error"])
-        if not result.get("items"):
-            return []
-
-    candidates: List[Dict[str, str]] = []
-    for product in result.get("items", []):
-        if not isinstance(product, dict):
-            continue
-        images = product.get("images") or []
-        image_url = ""
-        if images and isinstance(images[0], dict):
-            image_url = str(images[0].get("src") or "")
-        if not image_url:
-            continue
-
-        affiliate_link = str(product.get("external_url") or product.get("permalink") or "")
-        candidates.append(
-            {
-                "product_id": f"wc:{product.get('id')}",
-                "title": str(product.get("name") or ""),
-                "description": str(
-                    product.get("short_description")
-                    or product.get("description")
-                    or ""
-                ),
-                "caption": "",
-                "affiliate_link": affiliate_link,
-                "product_url": str(product.get("permalink") or ""),
-                "compose_source": image_url,
-                "publish_source": image_url,
-            }
-        )
-    return candidates
-
-
-def _scheduled_story_candidates() -> List[Dict[str, str]]:
-    candidates = _scheduled_story_candidates_from_state()
-    candidates.extend(_scheduled_story_candidates_from_website())
-    return candidates
-
-
 def _build_public_media_url(relative_path: str) -> str:
     """Build an externally-reachable /media/ URL for the scheduler thread.
 
@@ -582,7 +507,10 @@ def _cleanup_stale_generated_images(max_age_seconds: int = 86400) -> None:
         pass
 
 
-def _publish_scheduled_instagram_stories(count: int = STORY_AUTOPUBLISH_COUNT) -> None:
+def _publish_scheduled_instagram_stories(
+    count: int = STORY_AUTOPUBLISH_COUNT,
+    options: Optional[Dict[str, Any]] = None,
+) -> None:
     # Prune old story reply routes (Instagram Stories expire after 24 h)
     try:
         pruned = prune_old_story_reply_routes(max_age_hours=24)
@@ -594,28 +522,27 @@ def _publish_scheduled_instagram_stories(count: int = STORY_AUTOPUBLISH_COUNT) -
     # Safety-net: delete generated images older than 24 h that slipped through earlier runs
     _cleanup_stale_generated_images(max_age_seconds=86400)
 
+    selection = select_story_products(options or {})
+    eligible = selection["eligible"]
+    app.logger.info(
+        "Scheduled stories: %d of %d published products match the filters (%s); skipped: %s",
+        len(eligible), selection["total"], selection["eligible_by_store"], selection["rejected"],
+    )
+    if not eligible:
+        raise RuntimeError(
+            f"No website products match the story filters ({selection['total']} checked). "
+            "Loosen the filters on the Automation page."
+        )
+    trigger = str(load_scheduler_state("instagram_story_scheduler").get("last_trigger") or "")
     posted = 0
-    print("DEBUG: Getting WooCommerce candidates for scheduled stories", file=sys.stderr, flush=True)
-    candidates = _scheduled_story_candidates_from_website()
-    print(f"DEBUG: Found {len(candidates)} WooCommerce candidates", file=sys.stderr, flush=True)
-    if not candidates:
-        print("DEBUG: No WooCommerce candidates found for scheduled stories.", file=sys.stderr, flush=True)
-        app.logger.warning("No WooCommerce candidates found for scheduled stories.")
-        return
-    random.shuffle(candidates)
-    used_products: set[str] = set()
+    products = iter(eligible)
     while posted < count:
         _story_tmp_path: Optional[Path] = None
         try:
-            candidate = None
-            for item in candidates:
-                product_id = str(item.get("product_id") or "")
-                if product_id not in used_products:
-                    candidate = item
-                    used_products.add(product_id)
-                    break
-            if not candidate:
+            product = next(products, None)
+            if product is None:
                 break
+            candidate = to_story_candidate(product)
             caption = str(candidate.get("caption") or "")
             title = str(candidate.get("title") or "")
             description = str(candidate.get("description") or "")
@@ -666,6 +593,19 @@ def _publish_scheduled_instagram_stories(count: int = STORY_AUTOPUBLISH_COUNT) -
             if media_id:
                 _register_story_reply_route(str(media_id), candidate)
                 print(f"DEBUG: Registered story reply route for media_id={media_id}", file=sys.stderr, flush=True)
+            try:
+                record_story_publish(
+                    product_id=candidate["product_id"],
+                    store=candidate["store"],
+                    title=title,
+                    image_url=str(candidate.get("publish_source") or ""),
+                    product_url=str(candidate.get("product_url") or ""),
+                    price=candidate["price"],
+                    media_id=str(media_id or ""),
+                    trigger=trigger,
+                )
+            except Exception:
+                app.logger.exception("Unable to record story publish history.")
 
             print(f"Scheduled story publish response: {response}")
             app.logger.info("Scheduled Instagram story published: %s", response)
@@ -914,19 +854,20 @@ def _handle_instagram_comment_change(change: Dict[str, Any]) -> None:
 
 
 def _run_scheduled_instagram_stories(settings: TaskSettings) -> None:
-    _publish_scheduled_instagram_stories(count=int(settings.options["count"]))
+    _publish_scheduled_instagram_stories(count=int(settings.options["count"]), options=settings.options)
 
 
 register_task(
     ScheduledTask(
         key="instagram_story",
         label="Instagram stories",
-        description="Publishes random kaymio.com products as Instagram stories with a CTA + affiliate QR code.",
+        description="Publishes kaymio.com products as Instagram stories with a CTA + affiliate QR code. Products never posted (or posted longest ago) go first.",
         run=_run_scheduled_instagram_stories,
         default_enabled=STORY_AUTOPUBLISH_ENABLED,
         default_run_time=STORY_AUTOPUBLISH_TIME,
         option_fields=(
             OptionField("count", "Stories per run", "int", STORY_AUTOPUBLISH_COUNT, min=1, max=10),
+            *STORY_FILTER_FIELDS,
         ),
     )
 )

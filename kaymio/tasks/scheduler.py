@@ -34,21 +34,44 @@ WEEKDAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 RUN_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 
+TRUE_STRINGS = {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class OptionField:
-    """A task-specific setting shown and validated on the Automation page."""
+    """A task-specific setting shown and validated on the Automation page.
+
+    kinds: ``int`` | ``float`` | ``text`` | ``bool`` | ``multi`` (a list of
+    ticked values). A ``multi`` field lists fixed ``choices`` (value, label),
+    or sets ``choices_provider`` for choices loaded when the page asks
+    (e.g. website categories); its saved values are then not checked
+    against the list, so a choice that later disappears is simply ignored.
+    """
 
     name: str
     label: str
-    kind: str  # int | float | text
+    kind: str
     default: Any
     min: Optional[float] = None
     max: Optional[float] = None
     help: str = ""
+    choices: Tuple[Tuple[str, str], ...] = ()
+    choices_provider: Optional[Callable[[], List[Dict[str, str]]]] = field(default=None, compare=False)
 
     def coerce(self, raw: Any) -> Any:
         if self.kind == "text":
             return str(raw if raw is not None else "").strip()
+        if self.kind == "bool":
+            return raw if isinstance(raw, bool) else str(raw or "").strip().lower() in TRUE_STRINGS
+        if self.kind == "multi":
+            items = raw if isinstance(raw, (list, tuple)) else str(raw or "").split(",")
+            values = list(dict.fromkeys(str(item).strip() for item in items if str(item).strip()))
+            allowed = {value for value, _ in self.choices}
+            if allowed:
+                unknown = [value for value in values if value not in allowed]
+                if unknown:
+                    raise ValueError(f"{self.label}: unknown choice {unknown[0]!r}.")
+            return values
         try:
             value = int(raw) if self.kind == "int" else float(raw)
         except (TypeError, ValueError):
@@ -59,6 +82,11 @@ class OptionField:
             raise ValueError(f"{self.label} must be at most {self.max:g}.")
         return value
 
+    def load_choices(self) -> List[Dict[str, str]]:
+        if self.choices_provider is not None:
+            return list(self.choices_provider())
+        return [{"value": value, "label": label} for value, label in self.choices]
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "name": self.name,
@@ -68,6 +96,8 @@ class OptionField:
             "min": self.min,
             "max": self.max,
             "help": self.help,
+            "choices": [{"value": value, "label": label} for value, label in self.choices],
+            "choices_remote": self.choices_provider is not None,
         }
 
 

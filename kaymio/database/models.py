@@ -383,3 +383,20 @@ class AiUsageLog(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     estimated_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow, index=True)
+
+
+class StoryPublishLog(Base):
+    """One row per product published as a scheduled Instagram story, to avoid repeats."""
+
+    __tablename__ = "story_publish_log"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    product_id: Mapped[str] = mapped_column(String(64), index=True)  # e.g. wc:123
+    store: Mapped[str | None] = mapped_column(String(16))  # amazon | aliexpress | other
+    title: Mapped[str | None] = mapped_column(Text)
+    image_url: Mapped[str | None] = mapped_column(Text)
+    product_url: Mapped[str | None] = mapped_column(Text)
+    price: Mapped[str | None] = mapped_column(String(32))
+    media_id: Mapped[str | None] = mapped_column(String(191))
+    trigger: Mapped[str | None] = mapped_column(String(16))  # schedule | manual
+    published_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow, index=True)

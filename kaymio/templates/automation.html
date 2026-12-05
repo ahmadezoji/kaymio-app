@@ -111,6 +111,16 @@
       td img { width: 48px; height: 48px; object-fit: contain; background: #fff; border-radius: 6px; }
       td a { color: #93c5fd; word-break: break-all; }
       .empty-state { color: #94a3b8; text-align: center; padding: 24px 0; }
+      .choice-box { background: #0b1220; border: 1px solid #334155; border-radius: 8px; padding: 8px 10px; }
+      .choice-box .choice-search { width: 100%; margin-bottom: 8px; }
+      .choice-list { display: flex; flex-wrap: wrap; gap: 6px 16px; max-height: 190px; overflow-y: auto; }
+      .choice { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: #cbd5e1; cursor: pointer; }
+      .choice input { width: auto; }
+      .choice-count { font-size: 0.75rem; color: #64748b; margin-top: 6px; }
+      .field .bool-switch { display: inline-flex; align-items: center; gap: 8px; font-size: 0.9rem; color: #cbd5e1; cursor: pointer; margin-top: 8px; }
+      .field .bool-switch input { width: 18px; height: 18px; }
+      .story-extra { margin-top: 12px; border-top: 1px solid #1f2937; padding-top: 8px; }
+      .stat-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; font-size: 0.85rem; }
     </style>
   </head>
   <body>
@@ -212,10 +222,56 @@
         return Number.isNaN(date.getTime()) ? esc(value) : date.toLocaleString();
       }
 
+      const choiceCache = {};
+      const STORE_LABELS = { amazon: "Amazon", aliexpress: "AliExpress", other: "Other" };
+
+      function choiceCheckboxes(choices, selected) {
+        if (!choices.length) return '<span class="help">No choices available.</span>';
+        return choices.map((c) => `
+          <label class="choice" data-label="${esc(String(c.label).toLowerCase())}">
+            <input type="checkbox" value="${esc(c.value)}" ${selected.includes(String(c.value)) ? "checked" : ""} /> ${esc(c.label)}
+          </label>`).join("");
+      }
+
+      function multiInput(task, field, id, help) {
+        const selected = (Array.isArray(task.options[field.name]) ? task.options[field.name] : []).map(String);
+        const remote = field.choices_remote;
+        const body = remote
+          ? `<input class="choice-search" type="search" placeholder="Filter…" />
+             <div class="choice-list">Loading…</div>`
+          : `<div class="choice-list">${choiceCheckboxes(field.choices || [], selected)}</div>`;
+        return `<div class="field wide"><label>${esc(field.label)}</label>
+          <div class="choice-box" id="${id}" data-option="${esc(field.name)}" data-kind="multi"
+               data-remote="${remote ? "1" : ""}" data-task-key="${esc(task.key)}" data-loaded="${remote ? "" : "1"}"
+               data-selected="${esc(JSON.stringify(selected))}">${body}
+            ${remote ? `<div class="choice-count">${selected.length} selected</div>` : ""}
+          </div>${help}</div>`;
+      }
+
+      async function loadRemoteChoices() {
+        const boxes = taskListEl.querySelectorAll('.choice-box[data-remote="1"]:not([data-loaded="1"])');
+        for (const box of boxes) {
+          const url = `/tasks/${box.dataset.taskKey}/options/${box.dataset.option}/choices`;
+          const list = box.querySelector(".choice-list");
+          try {
+            choiceCache[url] = choiceCache[url] || (await api(url)).choices || [];
+            list.innerHTML = choiceCheckboxes(choiceCache[url], JSON.parse(box.dataset.selected || "[]"));
+            box.dataset.loaded = "1";
+          } catch (err) {
+            list.innerHTML = `<span class="help">${esc(err.message)} (saved choices are kept).</span>`;
+          }
+        }
+      }
+
       function optionInput(task, field) {
         const id = `opt-${task.key}-${field.name}`;
         const value = task.options[field.name];
         const help = field.help ? `<div class="help">${esc(field.help)}</div>` : "";
+        if (field.kind === "multi") return multiInput(task, field, id, help);
+        if (field.kind === "bool") {
+          return `<div class="field"><label>&nbsp;</label>
+            <label class="bool-switch"><input id="${id}" type="checkbox" data-option="${esc(field.name)}" data-kind="bool" ${value ? "checked" : ""} /> ${esc(field.label)}</label>${help}</div>`;
+        }
         if (field.kind === "text") {
           // One entry per line; spaces stay inside an entry (e.g. "kitchen gadgets").
           const lines = String(value ?? "").split(/[\n,]+/).map((v) => v.trim()).filter(Boolean).join("\n");
@@ -269,6 +325,7 @@
               </div>
               ${task.option_fields.map((field) => optionInput(task, field)).join("")}
             </div>
+            ${task.key === "instagram_story" ? storyExtras() : ""}
             <div class="meta">
               Last scheduled run date: ${esc(state.last_run_date || "—")} ·
               Last started: ${fmtDate(state.last_started_at)} (${esc(state.last_trigger || "—")}) ·
@@ -290,6 +347,7 @@
           taskListEl.innerHTML = tasks.length
             ? tasks.map(renderTask).join("")
             : '<div class="panel empty-state">No scheduled tasks registered.</div>';
+          loadRemoteChoices();
         } catch (err) {
           taskListEl.innerHTML = `<div class="panel empty-state">${esc(err.message)}</div>`;
         }
@@ -300,9 +358,17 @@
       function collectTaskPayload(panel) {
         const options = {};
         panel.querySelectorAll("[data-option]").forEach((el) => {
-          options[el.dataset.option] = el.tagName === "TEXTAREA"
-            ? el.value.split(/[\n,]+/).map((v) => v.trim()).filter(Boolean).join("\n")
-            : el.value;
+          if (el.dataset.kind === "multi") {
+            options[el.dataset.option] = el.dataset.loaded === "1"
+              ? [...el.querySelectorAll(".choice-list input[type=checkbox]:checked")].map((c) => c.value)
+              : JSON.parse(el.dataset.selected || "[]");
+          } else if (el.dataset.kind === "bool") {
+            options[el.dataset.option] = el.checked;
+          } else {
+            options[el.dataset.option] = el.tagName === "TEXTAREA"
+              ? el.value.split(/[\n,]+/).map((v) => v.trim()).filter(Boolean).join("\n")
+              : el.value;
+          }
         });
         return {
           enabled: panel.querySelector('[data-field="enabled"]').checked,
@@ -319,6 +385,12 @@
         const panel = button.closest("[data-task]");
         const key = panel.dataset.task;
         const action = button.dataset.action;
+        if (action === "story-preview") {
+          button.disabled = true;
+          await runStoryPreview(panel);
+          button.disabled = false;
+          return;
+        }
         button.disabled = true;
         try {
           if (action === "save") {
@@ -337,6 +409,104 @@
           flash(err.message, "error");
         } finally {
           button.disabled = false;
+        }
+      });
+
+      function storyExtras() {
+        return `
+          <details class="collapsible story-extra" data-story="preview">
+            <summary>Preview: which products the next run would pick</summary>
+            <p class="muted" style="margin:0 0 8px;">Uses the values in the form above (not saved yet). Nothing is published.</p>
+            <button class="btn" data-action="story-preview">Check matching products</button>
+            <div class="story-preview-box" style="margin-top:10px;"></div>
+          </details>
+          <details class="collapsible story-extra" data-story="recent">
+            <summary>Recently posted stories</summary>
+            <div class="story-recent-box"><span class="muted">Loading…</span></div>
+          </details>`;
+      }
+
+      function storeBadges(counts) {
+        const entries = Object.entries(counts || {});
+        return entries.length
+          ? entries.map(([store, n]) => `<span class="badge">${esc(STORE_LABELS[store] || store)}: ${n}</span>`).join("")
+          : '<span class="badge">none</span>';
+      }
+
+      function storyProductRow(p, when) {
+        const title = p.product_url
+          ? `<a href="${esc(p.product_url)}" target="_blank" rel="noopener">${esc(p.title)}</a>`
+          : esc(p.title);
+        return `<tr>
+          <td>${p.image_url ? `<img src="${esc(p.image_url)}" alt="" loading="lazy" />` : ""}</td>
+          <td>${title}</td>
+          <td>${esc(STORE_LABELS[p.store] || p.store || "—")}</td>
+          <td>${p.price ? "$" + esc(p.price) : "—"}</td>
+          <td>${when ? fmtDate(when) : "never"}</td>
+        </tr>`;
+      }
+
+      async function runStoryPreview(panel) {
+        const box = panel.querySelector(".story-preview-box");
+        box.innerHTML = '<span class="muted">Checking all website products… (can take a while)</span>';
+        try {
+          const data = await api("/instagram-stories/preview", {
+            method: "POST",
+            body: JSON.stringify({ options: collectTaskPayload(panel).options }),
+          });
+          const rejected = Object.entries(data.rejected || {})
+            .map(([reason, n]) => `<span class="badge">${esc(reason)}: ${n}</span>`).join("") || '<span class="badge">none</span>';
+          const rows = (data.next_up || []).map((p) => storyProductRow(p, p.last_posted_at)).join("");
+          box.innerHTML = `
+            ${data.error ? `<div class="meta"><span class="err">${esc(data.error)}</span></div>` : ""}
+            <div class="stat-row"><strong>${data.eligible_count}</strong>&nbsp;of ${data.total} published products match.</div>
+            <div class="stat-row">All products: ${storeBadges(data.by_store)}</div>
+            <div class="stat-row">Matching: ${storeBadges(data.eligible_by_store)}</div>
+            <div class="stat-row">Skipped because: ${rejected}</div>
+            ${rows ? `<div class="table-wrap"><table>
+              <thead><tr><th></th><th>Next up (in order)</th><th>Store</th><th>Price</th><th>Last story</th></tr></thead>
+              <tbody>${rows}</tbody></table></div>` : '<div class="empty-state">No product matches these filters.</div>'}`;
+        } catch (err) {
+          box.innerHTML = `<div class="meta"><span class="err">${esc(err.message)}</span></div>`;
+        }
+      }
+
+      async function loadStoryRecent(box) {
+        try {
+          const data = await api("/instagram-stories/recent?limit=50");
+          const rows = (data.items || []).map((p) => storyProductRow(p, p.published_at)).join("");
+          box.innerHTML = rows
+            ? `<div class="table-wrap"><table>
+                <thead><tr><th></th><th>Product</th><th>Store</th><th>Price</th><th>Posted</th></tr></thead>
+                <tbody>${rows}</tbody></table></div>`
+            : '<div class="empty-state">No stories recorded yet (history starts with this version).</div>';
+        } catch (err) {
+          box.innerHTML = `<div class="meta"><span class="err">${esc(err.message)}</span></div>`;
+        }
+      }
+
+      taskListEl.addEventListener("toggle", (event) => {
+        const details = event.target;
+        if (details.dataset?.story === "recent" && details.open) {
+          loadStoryRecent(details.querySelector(".story-recent-box"));
+        }
+      }, true);
+
+      taskListEl.addEventListener("input", (event) => {
+        const search = event.target.closest(".choice-search");
+        if (search) {
+          const term = search.value.trim().toLowerCase();
+          search.closest(".choice-box").querySelectorAll(".choice").forEach((el) => {
+            el.style.display = !term || el.dataset.label.includes(term) ? "" : "none";
+          });
+        }
+      });
+
+      taskListEl.addEventListener("change", (event) => {
+        const box = event.target.closest('.choice-box[data-remote="1"]');
+        if (box) {
+          const n = box.querySelectorAll(".choice-list input[type=checkbox]:checked").length;
+          box.querySelector(".choice-count").textContent = `${n} selected`;
         }
       });
 

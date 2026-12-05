@@ -773,6 +773,38 @@ def _fetch_all_woocommerce_products(
     return {"items": products}
 
 
+def list_published_products():
+    """Every published WooCommerce product, from any store."""
+    return _fetch_all_woocommerce_products(status="publish")
+
+
+def list_product_categories_fresh():
+    """All WooCommerce product categories (not cached; callers cache)."""
+    if not all([wc_url, consumer_key, consumer_secret]):
+        return {"error": "WooCommerce API credentials are missing.", "items": []}
+    categories = []
+    page = 1
+    while True:
+        try:
+            response = requests.get(
+                f"{wc_url}/wp-json/wc/v3/products/categories",
+                params={"page": page, "per_page": 100, "_fields": "id,name,parent,count"},
+                auth=(consumer_key, consumer_secret),
+                headers={"Content-Type": "application/json"},
+                timeout=WC_API_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            return {"error": f"Unable to fetch WooCommerce categories: {exc}", "items": categories}
+        if response.status_code >= 400:
+            return {"error": f"WooCommerce categories list failed: {response.status_code}", "items": categories}
+        page_items = response.json() if isinstance(response.json(), list) else []
+        categories.extend(page_items)
+        if not page_items or page >= int(response.headers.get("X-WP-TotalPages", "1") or 1):
+            break
+        page += 1
+    return {"items": categories}
+
+
 def list_published_amazon_products():
     """Every published WooCommerce product whose affiliate (external) link points to Amazon."""
     result = _fetch_all_woocommerce_products(status="publish")
