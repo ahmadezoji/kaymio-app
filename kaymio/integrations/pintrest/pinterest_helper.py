@@ -318,7 +318,7 @@ def create_pinterest_video_pin(
     affiliate_link: Optional[str],
     tags: Optional[Iterable[str]] = None,
     cover_image_url: Optional[str] = None,
-    cover_image_key_frame_time: Optional[float] = None,
+    cover_image_key_frame_time: Optional[int] = None,
 ) -> Dict[str, str]:
     """Create a Pinterest video pin via Pinterest media upload + video_id pin flow.
 
@@ -420,7 +420,8 @@ def create_pinterest_video_pin(
     if cover_image_url:
         payload["media_source"]["cover_image_url"] = cover_image_url
     elif cover_image_key_frame_time is not None:
-        payload["media_source"]["cover_image_key_frame_time"] = cover_image_key_frame_time
+        # Pinterest accepts whole seconds only.
+        payload["media_source"]["cover_image_key_frame_time"] = int(round(cover_image_key_frame_time))
     headers = {
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json",

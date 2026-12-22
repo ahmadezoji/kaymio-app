@@ -63,7 +63,7 @@ from kaymio.wordpress.wordpress_api_helper import (
 
 logger = logging.getLogger(__name__)
 
-PINTEREST_COVER_FRAME_SECONDS = 1.5  # the hook text is on screen then
+PINTEREST_COVER_FRAME_SECONDS = 2  # whole seconds (Pinterest rule); the hook text is on screen then
 
 
 def publish_candidate(candidate_id: int) -> Dict[str, Any]:
