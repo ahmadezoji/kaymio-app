@@ -19,6 +19,11 @@ MEDIA_URL = "https://api.pinterest.com/v5/media"
 PINTEREST_ANALYTICS_URL = "https://api.pinterest.com/v5/user_account/analytics"
 
 
+# Pinterest needs minutes, not seconds, to process an uploaded video.
+VIDEO_PROCESSING_TIMEOUT_SECONDS = int(os.getenv("PINTEREST_VIDEO_PROCESSING_TIMEOUT_SECONDS", "600"))
+VIDEO_PROCESSING_POLL_SECONDS = 10
+
+
 def _load_pinterest_access_token() -> Optional[str]:
     """Load Pinterest access token from the oauth_credentials table."""
     try:
@@ -375,7 +380,8 @@ def create_pinterest_video_pin(
 
     # 3) Poll media status until succeeded.
     media_status = "registered"
-    for _ in range(20):
+    deadline = time.time() + VIDEO_PROCESSING_TIMEOUT_SECONDS
+    while time.time() < deadline:
         status_resp = requests.get(
             f"{MEDIA_URL}/{media_id}",
             headers={"Authorization": f"Bearer {access_token}"},
@@ -393,9 +399,11 @@ def create_pinterest_video_pin(
             break
         if media_status == "failed":
             raise RuntimeError("Pinterest video processing failed.")
-        time.sleep(3)
+        time.sleep(VIDEO_PROCESSING_POLL_SECONDS)
     if media_status != "succeeded":
-        raise RuntimeError(f"Pinterest video still not ready (status: {media_status}).")
+        raise RuntimeError(
+            f"Pinterest video still not ready after {VIDEO_PROCESSING_TIMEOUT_SECONDS}s (status: {media_status})."
+        )
 
     # 4) Create pin using source_type=video_id.
     payload = {
