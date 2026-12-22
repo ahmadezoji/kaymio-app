@@ -26,7 +26,14 @@ from kaymio.database.auto_post import (
 from kaymio.database.instagram_state import register_media_reply_route
 from kaymio.features.auto_post import config
 from kaymio.features.auto_post.content import AutoPostContent
-from kaymio.features.auto_post.video_concept import build_video_concept, build_video_prompt
+from kaymio.features.auto_post.video_concept import (
+    PLATFORM_INSTAGRAM,
+    PLATFORM_PINTEREST,
+    PLATFORM_YOUTUBE,
+    build_video_concept,
+    build_video_prompt,
+    cta_text,
+)
 from kaymio.integrations.amazon.amazon_crawler import AmazonProduct
 from kaymio.integrations.instagram.instagram_api_helper import (
     get_latest_instagram_media_id,
@@ -55,6 +62,8 @@ from kaymio.wordpress.wordpress_api_helper import (
 )
 
 logger = logging.getLogger(__name__)
+
+PINTEREST_COVER_FRAME_SECONDS = 1.5  # the hook text is on screen then
 
 
 def publish_candidate(candidate_id: int) -> Dict[str, Any]:
@@ -295,17 +304,32 @@ def _publish_video_steps(
     if candidate.get("instagram_reel_id") and not needs_pin and not needs_short:
         return
     video_path = _ensure_ai_video(candidate_id, candidate.get("ai_video_path") or "", product, content)
+    latest = get_candidate(candidate_id) or candidate
+    stored_content = latest.get("content") or {}
+    concept = stored_content.get("video_concept") or {}
+    has_text = not stored_content.get("ai_video_without_text")
+    raw = load_media(video_path) or b""
 
     if not candidate.get("instagram_reel_id"):
-        reel_id = publish_reel_to_instagram(product, content, video_path=video_path, website_url=website_url)
+        reel_path = video_path
+        reel_video = _platform_video(raw, concept, PLATFORM_INSTAGRAM, has_text=has_text)
+        if reel_video is not raw:
+            reel_path = save_generated_video(reel_video)
+        try:
+            reel_id = publish_reel_to_instagram(product, content, video_path=reel_path, website_url=website_url)
+        finally:
+            if reel_path != video_path:
+                delete_media(reel_path)
         update_candidate(candidate_id, instagram_reel_id=reel_id)
 
     if needs_pin:
-        pin_url = publish_video_to_pinterest(product, content, load_media(video_path) or b"")
+        pin_video = _platform_video(raw, concept, PLATFORM_PINTEREST, has_text=has_text)
+        pin_url = publish_video_to_pinterest(product, content, pin_video)
         update_candidate(candidate_id, pinterest_video_pin_url=pin_url)
 
     if needs_short:
-        short_url = publish_video_to_youtube(product, content, load_media(video_path) or b"", website_url=website_url)
+        short_video = _platform_video(raw, concept, PLATFORM_YOUTUBE, has_text=has_text)
+        short_url = publish_video_to_youtube(product, content, short_video, website_url=website_url)
         update_candidate(candidate_id, youtube_video_url=short_url)
 
     # Every platform have their own copy now; keep the disk free.
@@ -333,8 +357,8 @@ def generate_ai_video(product: AmazonProduct, content: AutoPostContent, concept:
     """Vertical product ad from the primary (original) photo, driven by the creative brief.
 
     The original photo is used rather than the AI image: it shows the real product,
-    and video models refuse reference images that contain people. Headline texts are
-    drawn afterwards by the app, so they are always spelled correctly.
+    and video models refuse reference images that contain people. It is stored without
+    text; each platform gets its own copy with texts drawn by the app (exact spelling).
     """
     if not content.image_urls:
         raise RuntimeError("Product has no image to generate the AI video from.")
@@ -351,14 +375,22 @@ def generate_ai_video(product: AmazonProduct, content: AutoPostContent, concept:
         resolution=config.AI_VIDEO_RESOLUTION,
         model=config.AI_VIDEO_MODEL,
     )
-    if config.AI_VIDEO_TEXT_OVERLAY:
-        video = add_text_overlays(
-            video,
-            hook_text=concept.get("hook_text", ""),
-            end_text=concept.get("end_text", ""),
-            cta_text=concept.get("cta_text", ""),
-        )
     return video
+
+
+def _platform_video(raw: bytes, concept: Dict[str, Any], platform: str, *, has_text: bool) -> bytes:
+    """The stored video with the hook, closing benefit and this platform's call to action drawn on.
+
+    ``has_text`` marks a video stored before texts were added per platform: used as is.
+    """
+    if has_text or not config.AI_VIDEO_TEXT_OVERLAY:
+        return raw
+    return add_text_overlays(
+        raw,
+        hook_text=concept.get("hook_text", ""),
+        end_text=concept.get("end_text", ""),
+        cta_text=cta_text(platform),
+    )
 
 
 def _ensure_ai_video(
@@ -372,7 +404,9 @@ def _ensure_ai_video(
         return stored_path
     video = generate_ai_video(product, content, ensure_video_concept(candidate_id))
     path = save_generated_video(video)
-    update_candidate(candidate_id, ai_video_path=path)
+    stored = dict((get_candidate(candidate_id) or {}).get("content") or {})
+    stored["ai_video_without_text"] = True
+    update_candidate(candidate_id, ai_video_path=path, content=stored)
     logger.info("Auto-post: generated AI video for %s with %s", product.asin, config.AI_VIDEO_MODEL)
     return path
 
@@ -409,7 +443,10 @@ def publish_reel_to_instagram(
 
 
 def publish_video_to_pinterest(product: AmazonProduct, content: AutoPostContent, video: bytes) -> str:
-    """Video pin linking to the affiliate URL; the original main photo is the cover."""
+    """Video pin linking to the affiliate URL; a frame of the video is the cover.
+
+    (Marketplace photo URLs are often WebP/AVIF, which Pinterest rejects as a cover.)
+    """
     if not video:
         raise RuntimeError("The generated video file is missing; it will be generated again on retry.")
     response = create_pinterest_video_pin(
@@ -418,7 +455,7 @@ def publish_video_to_pinterest(product: AmazonProduct, content: AutoPostContent,
         content.pinterest_description or (product.bullets[0] if product.bullets else content.title),
         product.affiliate_link,
         content.website_tags,
-        cover_image_url=content.image_urls[0] if content.image_urls else None,
+        cover_image_key_frame_time=PINTEREST_COVER_FRAME_SECONDS,
     )
     if not response or response.get("status") == "skipped":
         raise RuntimeError("Pinterest is not configured (access token or board missing).")

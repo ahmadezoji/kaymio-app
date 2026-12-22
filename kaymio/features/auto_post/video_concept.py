@@ -120,7 +120,15 @@ def build_video_concept(product: AmazonProduct, content: AutoPostContent, second
     }
 
 
-def cta_text() -> str:
+PLATFORM_INSTAGRAM, PLATFORM_PINTEREST, PLATFORM_YOUTUBE = "instagram", "pinterest", "youtube"
+
+
+def cta_text(platform: str = PLATFORM_INSTAGRAM) -> str:
+    """Closing call to action that works on that platform (the comment auto-reply is Instagram only)."""
+    if platform == PLATFORM_PINTEREST:
+        return "Tap the pin to shop"
+    if platform == PLATFORM_YOUTUBE:
+        return "Link in the description"
     trigger = str(INSTAGRAM_COMMENT_REPLY_DISPLAY_TRIGGER or "buy").strip().upper()
     return f'Comment "{trigger}" for the link'
 
@@ -159,5 +167,5 @@ def describe_concept(concept: Dict[str, Any]) -> str:
     for shot in concept.get("shots") or []:
         lines.append(f"• {shot['time']}: {shot['visual'][:140]}")
     if concept.get("end_text"):
-        lines.append(f"Closing text: “{concept['end_text']}” + {concept.get('cta_text') or ''}")
+        lines.append(f"Closing text: “{concept['end_text']}” + the platform's call to action")
     return "\n".join(lines)
