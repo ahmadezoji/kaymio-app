@@ -23,6 +23,9 @@ PUBLISH_STATUS_TIMEOUT_SECONDS = 60
 # Instagram rejects longer DM / comment texts.
 MESSAGE_TEXT_LIMIT = 1000
 PUBLISH_STATUS_POLL_SECONDS = 3
+# Reels/videos take minutes to process on Instagram's side (photos take seconds).
+VIDEO_PUBLISH_STATUS_TIMEOUT_SECONDS = int(os.getenv("INSTAGRAM_VIDEO_PUBLISH_TIMEOUT_SECONDS", "600"))
+VIDEO_PUBLISH_STATUS_POLL_SECONDS = 10
 INSTAGRAM_ANALYTICS_CACHE_TTL_SECONDS = int(os.getenv("INSTAGRAM_ANALYTICS_CACHE_TTL_SECONDS", "180"))
 INSTAGRAM_ANALYTICS_MAX_MEDIA = int(os.getenv("INSTAGRAM_ANALYTICS_MAX_MEDIA", "15"))
 INSTAGRAM_ANALYTICS_MAX_PER_TYPE = int(os.getenv("INSTAGRAM_ANALYTICS_MAX_PER_TYPE", "5"))
@@ -258,7 +261,12 @@ def _create_video_container(
     if not creation_id:
         raise RuntimeError("Instagram media creation did not return an ID")
 
-    if not _wait_for_media_ready(creation_id, creds["access_token"]):
+    if not _wait_for_media_ready(
+        creation_id,
+        creds["access_token"],
+        timeout_seconds=VIDEO_PUBLISH_STATUS_TIMEOUT_SECONDS,
+        poll_seconds=VIDEO_PUBLISH_STATUS_POLL_SECONDS,
+    ):
         raise RuntimeError("Instagram media is not ready to publish yet.")
 
     publish_url = f"{graph_api_base}/{creds['user_id']}/media_publish"
@@ -305,9 +313,15 @@ def _publish_media_with_retry(
     return last_response
 
 
-def _wait_for_media_ready(creation_id: str, access_token: str) -> bool:
+def _wait_for_media_ready(
+    creation_id: str,
+    access_token: str,
+    *,
+    timeout_seconds: float = PUBLISH_STATUS_TIMEOUT_SECONDS,
+    poll_seconds: float = PUBLISH_STATUS_POLL_SECONDS,
+) -> bool:
     status_url = f"{_resolve_graph_api_base()}/{creation_id}"
-    deadline = time.time() + PUBLISH_STATUS_TIMEOUT_SECONDS
+    deadline = time.time() + timeout_seconds
     last_status = None
     while time.time() < deadline:
         response = requests.get(
@@ -325,8 +339,10 @@ def _wait_for_media_ready(creation_id: str, access_token: str) -> bool:
         if status in {"ERROR", "EXPIRED"}:
             logger.error("Instagram media creation failed with status: %s", status)
             return False
-        time.sleep(PUBLISH_STATUS_POLL_SECONDS)
-    logger.warning("Instagram media not ready after polling (last status: %s)", last_status)
+        time.sleep(poll_seconds)
+    logger.warning(
+        "Instagram media %s not ready after %ss of polling (last status: %s)", creation_id, timeout_seconds, last_status
+    )
     return False
 
 
