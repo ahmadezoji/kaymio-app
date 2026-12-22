@@ -99,3 +99,6 @@ DEFAULT_AI_VIDEO_PROMPT = (
     "End on a clean hero shot of the product. No on-screen text, subtitles, logos or watermarks."
 )
 AI_VIDEO_PROMPT = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_PROMPT", "").strip() or DEFAULT_AI_VIDEO_PROMPT
+# The AI video is also uploaded as a YouTube Short (needs the YouTube account connected in the app).
+YOUTUBE_SHORTS_ENABLED = os.getenv("INSTAGRAM_AUTO_POST_YOUTUBE_SHORTS_ENABLED", "1").lower() in TRUTHY_VALUES
+YOUTUBE_PRIVACY_STATUS = os.getenv("INSTAGRAM_AUTO_POST_YOUTUBE_PRIVACY", "").strip() or "public"

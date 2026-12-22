@@ -129,6 +129,7 @@ def init_db() -> None:
         "ai_video_path": "TEXT",
         "instagram_reel_id": "VARCHAR(191)",
         "pinterest_video_pin_url": "TEXT",
+        "youtube_video_url": "TEXT",
     })
     # wc_product_id was originally NOT NULL; Amazon-sourced rows leave it
     # NULL, so a pre-existing table needs the constraint relaxed.

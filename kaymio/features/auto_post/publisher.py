@@ -5,7 +5,8 @@ primary photo (only when "Use AI image" was ticked on Telegram) -> Instagram
 carousel (AI image first when used, then the originals) -> Pinterest pin (the AI
 image, or the original main image, linking to the affiliate URL) -> when
 "Generate AI video" was ticked: AI video from the primary photo -> Instagram
-Reel -> Pinterest video pin.
+Reel -> Pinterest video pin -> YouTube Short (its description links to the
+kaymio.com product page created in the first step).
 
 Each step stores its result as soon as it succeeds, so a retry after a
 partial failure (e.g. website done, Instagram failed) only redoes what's left.
@@ -33,6 +34,7 @@ from kaymio.integrations.instagram.instagram_api_helper import (
     publish_instagram_reel,
 )
 from kaymio.integrations.pintrest.pinterest_helper import create_pinterest_pin, create_pinterest_video_pin
+from kaymio.integrations.youtube.youtube_api_helper import publish_short_video
 from kaymio.utils.image_utils import cover_to_size, pad_to_canvas
 from kaymio.utils.media_storage import (
     build_public_media_url,
@@ -43,7 +45,7 @@ from kaymio.utils.media_storage import (
     save_generated_video,
 )
 from kaymio.utils.gemeni_api_helper import generate_video_from_image as generate_video_with_gemini
-from kaymio.utils.openai_helper import edit_image, generate_product_scene_concept
+from kaymio.utils.openai_helper import edit_image, generate_product_scene_concept, generate_youtube_metadata
 from kaymio.utils.openai_helper import generate_video_from_image as generate_video_with_openai
 from kaymio.utils.video_generation_config import resolve_video_generation_choice
 from kaymio.wordpress.wordpress_api_helper import (
@@ -288,7 +290,9 @@ def _publish_video_steps(
     website_url: str,
 ) -> None:
     """Each step is skipped on retry once it has succeeded (the video is generated only once)."""
-    if candidate.get("instagram_reel_id") and (candidate.get("pinterest_video_pin_url") or not config.PINTEREST_ENABLED):
+    needs_pin = config.PINTEREST_ENABLED and not candidate.get("pinterest_video_pin_url")
+    needs_short = config.YOUTUBE_SHORTS_ENABLED and not candidate.get("youtube_video_url")
+    if candidate.get("instagram_reel_id") and not needs_pin and not needs_short:
         return
     video_path = _ensure_ai_video(candidate_id, candidate.get("ai_video_path") or "", product, content)
 
@@ -296,11 +300,15 @@ def _publish_video_steps(
         reel_id = publish_reel_to_instagram(product, content, video_path=video_path, website_url=website_url)
         update_candidate(candidate_id, instagram_reel_id=reel_id)
 
-    if config.PINTEREST_ENABLED and not candidate.get("pinterest_video_pin_url"):
+    if needs_pin:
         pin_url = publish_video_to_pinterest(product, content, load_media(video_path) or b"")
         update_candidate(candidate_id, pinterest_video_pin_url=pin_url)
 
-    # Both platforms have their own copy now; keep the disk free.
+    if needs_short:
+        short_url = publish_video_to_youtube(product, content, load_media(video_path) or b"", website_url=website_url)
+        update_candidate(candidate_id, youtube_video_url=short_url)
+
+    # Every platform have their own copy now; keep the disk free.
     delete_media(video_path)
     update_candidate(candidate_id, ai_video_path=None)
 
@@ -410,3 +418,46 @@ def publish_video_to_pinterest(product: AmazonProduct, content: AutoPostContent,
         raise RuntimeError("Pinterest did not return a video pin URL.")
     logger.info("Auto-post: published Pinterest video pin %s for %s", pin_url, product.asin)
     return pin_url
+
+
+def build_youtube_short_metadata(product: AmazonProduct, content: AutoPostContent, *, website_url: str) -> Dict[str, Any]:
+    """Title with #Shorts, AI description + link to the kaymio.com product page, tags."""
+    metadata = generate_youtube_metadata(content.title, _summary(product))
+    title = str(metadata.get("title") or content.title).strip()
+    if "#shorts" not in title.lower():
+        title = f"{title[:100 - len(' #Shorts')].rstrip()} #Shorts"
+    tags = list(dict.fromkeys([*metadata.get("keywords", []), *content.website_tags]))[:15]
+    hashtags = " ".join(f"#{tag.replace(' ', '')}" for tag in tags[:5] if tag)
+    lines = [str(metadata.get("description") or content.title).strip()]
+    if content.event_line:
+        lines.insert(0, content.event_line)
+    if website_url:
+        lines.append(f"🛒 Get it here: {website_url}")
+    lines.append(f"#Shorts {hashtags}".strip())
+    return {"title": title, "description": "\n\n".join(lines), "tags": tags}
+
+
+def publish_video_to_youtube(
+    product: AmazonProduct,
+    content: AutoPostContent,
+    video: bytes,
+    *,
+    website_url: str,
+) -> str:
+    """Upload the video as a YouTube Short. Returns the video URL."""
+    if not video:
+        raise RuntimeError("The generated video file is missing; it will be generated again on retry.")
+    metadata = build_youtube_short_metadata(product, content, website_url=website_url)
+    response = publish_short_video(
+        video,
+        title=metadata["title"],
+        description=metadata["description"],
+        tags=metadata["tags"],
+        privacy_status=config.YOUTUBE_PRIVACY_STATUS,
+    )
+    video_id = str(response.get("video_id") or "")
+    if not video_id:
+        raise RuntimeError("YouTube did not return a video id.")
+    url = f"https://youtube.com/shorts/{video_id}"
+    logger.info("Auto-post: published YouTube Short %s for %s", url, product.asin)
+    return url

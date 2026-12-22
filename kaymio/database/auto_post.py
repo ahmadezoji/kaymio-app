@@ -49,6 +49,7 @@ def _to_dict(row: AutoPostCandidate) -> Dict[str, Any]:
         "ai_video_path": row.ai_video_path,
         "instagram_reel_id": row.instagram_reel_id,
         "pinterest_video_pin_url": row.pinterest_video_pin_url,
+        "youtube_video_url": row.youtube_video_url,
         "error": row.error,
         "created_at": _iso(row.created_at),
         "updated_at": _iso(row.updated_at),

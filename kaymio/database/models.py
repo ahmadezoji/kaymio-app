@@ -323,6 +323,7 @@ class AutoPostCandidate(Base):
     ai_video_path: Mapped[str | None] = mapped_column(Text)  # generated Reel video (storage-relative)
     instagram_reel_id: Mapped[str | None] = mapped_column(String(191))
     pinterest_video_pin_url: Mapped[str | None] = mapped_column(Text)
+    youtube_video_url: Mapped[str | None] = mapped_column(Text)
     error: Mapped[str | None] = mapped_column(Text)
 
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=_utcnow)

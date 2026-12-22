@@ -195,7 +195,13 @@ def _approval_summary(original_image_count: int) -> str:
         summary += (
             f"\n🎬 Tick <b>Generate AI video</b> for a {config.AI_VIDEO_SECONDS}s video "
             f"({html.escape(config.AI_VIDEO_MODEL)}) posted as an Instagram Reel"
-            + (" and a Pinterest video pin." if config.PINTEREST_ENABLED else ".")
+            + "".join(
+                part for part, on in (
+                    (", a Pinterest video pin", config.PINTEREST_ENABLED),
+                    (", a YouTube Short", config.YOUTUBE_SHORTS_ENABLED),
+                ) if on
+            )
+            + " (after the website and normal post)."
         )
     return summary
 
@@ -243,7 +249,7 @@ def _publish_and_report(candidate_id: int, reply_to_message_id: Optional[int]) -
     if config.AI_VIDEO_ENABLED and _uses_ai_video(candidate) and not candidate.get("instagram_reel_id"):
         notify(
             f"🎬 #{candidate_id}: the AI video ({html.escape(config.AI_VIDEO_MODEL)}) takes a few minutes; "
-            "the Reel and video pin follow the normal post.",
+            "the Reel, video pin and YouTube Short follow the normal post.",
             reply_to_message_id=reply_to_message_id,
         )
     try:
@@ -271,6 +277,7 @@ def _video_result_lines(result: Dict[str, Any]) -> str:
     return (
         f"\n🎬 Instagram Reel id: {html.escape(result.get('instagram_reel_id') or '-')}"
         f"\n📌 Pinterest video pin: {html.escape(result.get('pinterest_video_pin_url') or '-')}"
+        f"\n▶️ YouTube Short: {html.escape(result.get('youtube_video_url') or '-')}"
     )
 
 
