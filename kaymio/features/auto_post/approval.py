@@ -1,9 +1,10 @@
 """Telegram approval step: nothing is published until the user taps Approve.
 
 Message: the product's top image + title/price/rating/link + caption preview,
-with a "Use AI image" toggle (off by default) and ✅ Approve / ❌ Cancel buttons
-(callback ``autopost:<action>:<id>``). The toggle decides whether the post leads
-with an AI-generated hero image or uses only the original product photos.
+with "Use AI image" and "Generate AI video" toggles (off by default) and
+✅ Approve / ❌ Cancel buttons (callback ``autopost:<action>:<id>``). The image
+toggle decides whether the post leads with an AI hero image; the video toggle
+adds an AI video published as an Instagram Reel and a Pinterest video pin.
 """
 from __future__ import annotations
 
@@ -43,6 +44,7 @@ CALLBACK_NAMESPACE = "autopost"
 ACTION_APPROVE = "approve"
 ACTION_CANCEL = "cancel"
 ACTION_TOGGLE_AI = "toggleai"
+ACTION_TOGGLE_VIDEO = "togglevideo"
 CAPTION_PREVIEW_CHARS = 300
 CONCEPT_PREVIEW_CHARS = 220
 CAPTION_LIMIT = 1024  # Telegram photo caption limit
@@ -58,7 +60,7 @@ def send_approval_request(candidate: Dict[str, Any]) -> Dict[str, Any]:
         settings.chat_id,
         candidate["image_url"],
         caption=build_approval_caption(candidate),
-        reply_markup=approval_keyboard(candidate["id"], use_ai_image=_uses_ai_image(candidate)),
+        reply_markup=_keyboard_for(candidate),
     )
     return update_candidate(
         candidate["id"],
@@ -67,11 +69,17 @@ def send_approval_request(candidate: Dict[str, Any]) -> Dict[str, Any]:
     )
 
 
-def approval_keyboard(candidate_id: int, *, use_ai_image: bool) -> Dict[str, Any]:
+def approval_keyboard(candidate_id: int, *, use_ai_image: bool, use_ai_video: bool = False) -> Dict[str, Any]:
     rows = []
+    toggles = []
     if config.AI_IMAGE_ENABLED:
         label = "☑ Use AI image" if use_ai_image else "☐ Use AI image"
-        rows.append([InlineButton(label, f"{CALLBACK_NAMESPACE}:{ACTION_TOGGLE_AI}:{candidate_id}")])
+        toggles.append(InlineButton(label, f"{CALLBACK_NAMESPACE}:{ACTION_TOGGLE_AI}:{candidate_id}"))
+    if config.AI_VIDEO_ENABLED:
+        label = "☑ Generate AI video" if use_ai_video else "☐ Generate AI video"
+        toggles.append(InlineButton(label, f"{CALLBACK_NAMESPACE}:{ACTION_TOGGLE_VIDEO}:{candidate_id}"))
+    if toggles:
+        rows.append(toggles)
     rows.append([
         InlineButton("✅ Approve & publish", f"{CALLBACK_NAMESPACE}:{ACTION_APPROVE}:{candidate_id}"),
         InlineButton("❌ Cancel", f"{CALLBACK_NAMESPACE}:{ACTION_CANCEL}:{candidate_id}"),
@@ -81,6 +89,16 @@ def approval_keyboard(candidate_id: int, *, use_ai_image: bool) -> Dict[str, Any
 
 def _uses_ai_image(candidate: Dict[str, Any]) -> bool:
     return bool((candidate.get("content") or {}).get("use_ai_image"))
+
+
+def _uses_ai_video(candidate: Dict[str, Any]) -> bool:
+    return bool((candidate.get("content") or {}).get("use_ai_video"))
+
+
+def _keyboard_for(candidate: Dict[str, Any]) -> Dict[str, Any]:
+    return approval_keyboard(
+        candidate["id"], use_ai_image=_uses_ai_image(candidate), use_ai_video=_uses_ai_video(candidate)
+    )
 
 
 def _discovery_lines(discovery: Dict[str, Any]) -> List[str]:
@@ -173,6 +191,12 @@ def _approval_summary(original_image_count: int) -> str:
             f"\n🤖 Tick <b>Use AI image</b> to add an AI hero image ({html.escape(config.AI_IMAGE_MODEL)}) "
             "first on Instagram and pin it on Pinterest."
         )
+    if config.AI_VIDEO_ENABLED:
+        summary += (
+            f"\n🎬 Tick <b>Generate AI video</b> for a {config.AI_VIDEO_SECONDS}s video "
+            f"({html.escape(config.AI_VIDEO_MODEL)}) posted as an Instagram Reel"
+            + (" and a Pinterest video pin." if config.PINTEREST_ENABLED else ".")
+        )
     return summary
 
 
@@ -215,6 +239,13 @@ def start_publish(candidate_id: int, *, allow_from_failed: bool = False) -> Opti
 
 
 def _publish_and_report(candidate_id: int, reply_to_message_id: Optional[int]) -> None:
+    candidate = get_candidate(candidate_id) or {}
+    if config.AI_VIDEO_ENABLED and _uses_ai_video(candidate) and not candidate.get("instagram_reel_id"):
+        notify(
+            f"🎬 #{candidate_id}: the AI video ({html.escape(config.AI_VIDEO_MODEL)}) takes a few minutes; "
+            "the Reel and video pin follow the normal post.",
+            reply_to_message_id=reply_to_message_id,
+        )
     try:
         result = publish_candidate(candidate_id)
     except Exception as exc:
@@ -228,8 +259,18 @@ def _publish_and_report(candidate_id: int, reply_to_message_id: Optional[int]) -
         f"🎉 #{candidate_id} published!\n"
         f"🛒 Website: {html.escape(result.get('website_product_url') or '-')}\n"
         f"📸 Instagram media id: {html.escape(result.get('instagram_media_id') or '-')}\n"
-        f"📌 Pinterest: {html.escape(result.get('pinterest_pin_url') or '-')}",
+        f"📌 Pinterest: {html.escape(result.get('pinterest_pin_url') or '-')}"
+        + _video_result_lines(result),
         reply_to_message_id=reply_to_message_id,
+    )
+
+
+def _video_result_lines(result: Dict[str, Any]) -> str:
+    if not (config.AI_VIDEO_ENABLED and _uses_ai_video(result)):
+        return ""
+    return (
+        f"\n🎬 Instagram Reel id: {html.escape(result.get('instagram_reel_id') or '-')}"
+        f"\n📌 Pinterest video pin: {html.escape(result.get('pinterest_video_pin_url') or '-')}"
     )
 
 
@@ -253,7 +294,11 @@ def _handle_callback(query: CallbackQuery) -> None:
         transition_candidate(candidate_id, from_statuses={STATUS_PENDING}, to_status=STATUS_EXPIRED)
 
     if action == ACTION_TOGGLE_AI:
-        _toggle_ai_image(query, candidate)
+        _toggle_option(query, candidate, "use_ai_image", "AI hero image ON", "AI image OFF — original photos only")
+        return
+    if action == ACTION_TOGGLE_VIDEO:
+        _toggle_option(query, candidate, "use_ai_video", "AI video ON — Reel + video pin",
+                       "AI video OFF")
         return
 
     if action == ACTION_APPROVE:
@@ -284,27 +329,20 @@ def _handle_callback(query: CallbackQuery) -> None:
         )
 
 
-def _toggle_ai_image(query: CallbackQuery, candidate: Dict[str, Any]) -> None:
+def _toggle_option(query: CallbackQuery, candidate: Dict[str, Any], key: str, on_text: str, off_text: str) -> None:
     bot = get_telegram_bot()
     if candidate["status"] != STATUS_PENDING:
         bot.answer_callback_query(query.id, _status_reply(candidate["id"]))
         return
     content = dict(candidate.get("content") or {})
-    content["use_ai_image"] = not bool(content.get("use_ai_image"))
-    update_candidate(candidate["id"], content=content)
+    content[key] = not bool(content.get(key))
+    updated = update_candidate(candidate["id"], content=content)
     if query.message_id:
         try:
-            bot.edit_inline_keyboard(
-                query.chat_id,
-                query.message_id,
-                approval_keyboard(candidate["id"], use_ai_image=content["use_ai_image"]),
-            )
+            bot.edit_inline_keyboard(query.chat_id, query.message_id, _keyboard_for(updated))
         except TelegramApiError:
-            logger.debug("Could not update the AI image toggle.", exc_info=True)
-    bot.answer_callback_query(
-        query.id,
-        "AI hero image ON" if content["use_ai_image"] else "AI image OFF — original photos only",
-    )
+            logger.debug("Could not update the %s toggle.", key, exc_info=True)
+    bot.answer_callback_query(query.id, on_text if content[key] else off_text)
 
 
 def _is_stale(candidate: Dict[str, Any]) -> bool:

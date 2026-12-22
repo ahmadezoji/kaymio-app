@@ -1,9 +1,11 @@
-"""Publish an approved candidate: kaymio.com, AI hero image, Instagram, Pinterest.
+"""Publish an approved candidate: kaymio.com, AI hero image, Instagram, Pinterest, AI video.
 
 Order: website (original product images) -> AI hero image generated from the
 primary photo (only when "Use AI image" was ticked on Telegram) -> Instagram
 carousel (AI image first when used, then the originals) -> Pinterest pin (the AI
-image, or the original main image, linking to the affiliate URL).
+image, or the original main image, linking to the affiliate URL) -> when
+"Generate AI video" was ticked: AI video from the primary photo -> Instagram
+Reel -> Pinterest video pin.
 
 Each step stores its result as soon as it succeeds, so a retry after a
 partial failure (e.g. website done, Instagram failed) only redoes what's left.
@@ -28,8 +30,9 @@ from kaymio.integrations.instagram.instagram_api_helper import (
     get_latest_instagram_media_id,
     publish_instagram_carousel,
     publish_instagram_post,
+    publish_instagram_reel,
 )
-from kaymio.integrations.pintrest.pinterest_helper import create_pinterest_pin
+from kaymio.integrations.pintrest.pinterest_helper import create_pinterest_pin, create_pinterest_video_pin
 from kaymio.utils.image_utils import cover_to_size, pad_to_canvas
 from kaymio.utils.media_storage import (
     build_public_media_url,
@@ -37,8 +40,12 @@ from kaymio.utils.media_storage import (
     download_image_bytes,
     load_media,
     save_generated_image,
+    save_generated_video,
 )
+from kaymio.utils.gemeni_api_helper import generate_video_from_image as generate_video_with_gemini
 from kaymio.utils.openai_helper import edit_image, generate_product_scene_concept
+from kaymio.utils.openai_helper import generate_video_from_image as generate_video_with_openai
+from kaymio.utils.video_generation_config import resolve_video_generation_choice
 from kaymio.wordpress.wordpress_api_helper import (
     create_woocommerce_product,
     ensure_woocommerce_category,
@@ -78,6 +85,9 @@ def publish_candidate(candidate_id: int) -> Dict[str, Any]:
         if config.PINTEREST_ENABLED and not candidate.get("pinterest_pin_url"):
             pin_url = publish_to_pinterest(product, content, ai_image)
             update_candidate(candidate_id, pinterest_pin_url=pin_url)
+
+        if config.AI_VIDEO_ENABLED and content.use_ai_video:
+            _publish_video_steps(candidate_id, candidate, product, content, website_url=website_url)
     except Exception as exc:
         logger.exception("Auto-post publish failed for candidate %s", candidate_id)
         update_candidate(candidate_id, status=STATUS_FAILED, error=f"{type(exc).__name__}: {exc}")
@@ -264,3 +274,139 @@ def publish_to_instagram(
     )
     logger.info("Auto-post: published Instagram media %s for %s", media_id, product.asin)
     return media_id
+
+
+# --------------------------------------------------------------------------- #
+# AI video -> Instagram Reel + Pinterest video pin
+# --------------------------------------------------------------------------- #
+def _publish_video_steps(
+    candidate_id: int,
+    candidate: Dict[str, Any],
+    product: AmazonProduct,
+    content: AutoPostContent,
+    *,
+    website_url: str,
+) -> None:
+    """Each step is skipped on retry once it has succeeded (the video is generated only once)."""
+    if candidate.get("instagram_reel_id") and (candidate.get("pinterest_video_pin_url") or not config.PINTEREST_ENABLED):
+        return
+    video_path = _ensure_ai_video(candidate_id, candidate.get("ai_video_path") or "", product, content)
+
+    if not candidate.get("instagram_reel_id"):
+        reel_id = publish_reel_to_instagram(product, content, video_path=video_path, website_url=website_url)
+        update_candidate(candidate_id, instagram_reel_id=reel_id)
+
+    if config.PINTEREST_ENABLED and not candidate.get("pinterest_video_pin_url"):
+        pin_url = publish_video_to_pinterest(product, content, load_media(video_path) or b"")
+        update_candidate(candidate_id, pinterest_video_pin_url=pin_url)
+
+    # Both platforms have their own copy now; keep the disk free.
+    delete_media(video_path)
+    update_candidate(candidate_id, ai_video_path=None)
+
+
+def build_ai_video_prompt(product: AmazonProduct, content: AutoPostContent) -> str:
+    """Configured creative direction plus what makes this product worth watching."""
+    discovery = content.discovery or {}
+    details = [f"Product: {content.title}."]
+    if discovery.get("problem"):
+        details.append(f"Show the problem it solves: {discovery['problem']}.")
+    if discovery.get("hook"):
+        details.append(f"Hook / opening idea: {discovery['hook']}.")
+    elif product.bullets:
+        details.append(f"Key benefit to show: {product.bullets[0][:200]}.")
+    if content.ai_image_concept:
+        details.append(f"Setting idea: {content.ai_image_concept[:300]}.")
+    return f"{config.AI_VIDEO_PROMPT}\n" + " ".join(details)
+
+
+def generate_ai_video(product: AmazonProduct, content: AutoPostContent) -> bytes:
+    """Vertical product video from the primary (original) photo with the configured model.
+
+    The original photo is used rather than the AI image: it shows the real product,
+    and video models refuse reference images that contain people.
+    """
+    if not content.image_urls:
+        raise RuntimeError("Product has no image to generate the AI video from.")
+    hero = download_image_bytes(content.image_urls[0])
+    provider, model = resolve_video_generation_choice(config.AI_VIDEO_MODEL)
+    if not provider:
+        raise RuntimeError(f"Unknown video model {config.AI_VIDEO_MODEL!r}; set INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL.")
+    generate = generate_video_with_openai if provider == "openai" else generate_video_with_gemini
+    return generate(
+        prompt=build_ai_video_prompt(product, content),
+        image=hero,
+        duration_seconds=config.AI_VIDEO_SECONDS,
+        aspect_ratio="9:16",
+        resolution=config.AI_VIDEO_RESOLUTION,
+        model=model,
+        context=f"{content.title}. {_summary(product)}"[:600],
+    )
+
+
+def _ensure_ai_video(
+    candidate_id: int,
+    stored_path: str,
+    product: AmazonProduct,
+    content: AutoPostContent,
+) -> str:
+    """Storage path of the video: the stored one on retries, otherwise a freshly generated one."""
+    if stored_path and load_media(stored_path) is not None:
+        return stored_path
+    video = generate_ai_video(product, content)
+    path = save_generated_video(video)
+    update_candidate(candidate_id, ai_video_path=path)
+    logger.info("Auto-post: generated AI video for %s with %s", product.asin, config.AI_VIDEO_MODEL)
+    return path
+
+
+def publish_reel_to_instagram(
+    product: AmazonProduct,
+    content: AutoPostContent,
+    *,
+    video_path: str,
+    website_url: str,
+) -> str:
+    """Publish the video as a Reel with the approved caption (CTA + hashtags)."""
+    response = publish_instagram_reel(
+        video_url=build_public_media_url(video_path),
+        caption=content.instagram_caption,
+        share_to_feed=True,
+    )
+    reel_id = str(response.get("id") or get_latest_instagram_media_id() or "")
+    if not reel_id:
+        raise RuntimeError("Instagram did not return a Reel media id.")
+    register_media_reply_route(
+        reel_id,
+        {
+            "product_id": f"{product.source}:{product.asin}",
+            "affiliate_link": product.affiliate_link,
+            "product_url": website_url,
+            "title": content.title,
+            "description": product.bullets[0] if product.bullets else product.description,
+        },
+        reply_surface="reel",
+    )
+    logger.info("Auto-post: published Instagram Reel %s for %s", reel_id, product.asin)
+    return reel_id
+
+
+def publish_video_to_pinterest(product: AmazonProduct, content: AutoPostContent, video: bytes) -> str:
+    """Video pin linking to the affiliate URL; the original main photo is the cover."""
+    if not video:
+        raise RuntimeError("The generated video file is missing; it will be generated again on retry.")
+    response = create_pinterest_video_pin(
+        video,
+        content.pinterest_title or content.title,
+        content.pinterest_description or (product.bullets[0] if product.bullets else content.title),
+        product.affiliate_link,
+        content.website_tags,
+        cover_image_url=content.image_urls[0] if content.image_urls else None,
+    )
+    if not response or response.get("status") == "skipped":
+        raise RuntimeError("Pinterest is not configured (access token or board missing).")
+    pin_url = str(response.get("url") or "")
+    if not pin_url:
+        raise RuntimeError("Pinterest did not return a video pin URL.")
+    logger.info("Auto-post: published Pinterest video pin %s for %s", pin_url, product.asin)
+    return pin_url

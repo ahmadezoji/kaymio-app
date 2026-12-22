@@ -79,3 +79,23 @@ INSTAGRAM_CAROUSEL_MAX_ITEMS = 10
 
 def split_source_urls(raw: str) -> List[str]:
     return [url for url in (part.strip() for part in re.split(r"[\s,]+", raw or "")) if url]
+
+# AI product video, generated after Telegram approval only when "Generate AI video"
+# is ticked. Published as an Instagram Reel and a Pinterest video pin, in addition
+# to the carousel and image pin. The original product photo is the first frame.
+AI_VIDEO_ENABLED = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_ENABLED", "1").lower() in TRUTHY_VALUES
+# Any model from the app's video list: sora-2 (default), sora-2-pro (sharper, several
+# times the price) or a Gemini Veo model such as veo-3.1-generate-preview.
+AI_VIDEO_MODEL = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL", "").strip() or "sora-2"
+# Sora accepts 4, 8 or 12 seconds (other values snap to the nearest one).
+AI_VIDEO_SECONDS = int(os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_SECONDS", "") or 8)
+# 720p for sora-2; 1080p needs sora-2-pro (or Veo).
+AI_VIDEO_RESOLUTION = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_RESOLUTION", "").strip() or "720p"
+DEFAULT_AI_VIDEO_PROMPT = (
+    "Vertical 9:16 short-form product ad for Instagram Reels and Pinterest. Start on the exact product "
+    "from the reference image, then show it in a bright, realistic setting and in real use (hands only, "
+    "no faces) so the main benefit is obvious within the first 2 seconds. Smooth, dynamic camera moves "
+    "(slow push-in, orbit, close-up on details), premium commercial lighting, upbeat pacing. "
+    "End on a clean hero shot of the product. No on-screen text, subtitles, logos or watermarks."
+)
+AI_VIDEO_PROMPT = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_PROMPT", "").strip() or DEFAULT_AI_VIDEO_PROMPT

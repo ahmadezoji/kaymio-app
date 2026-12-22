@@ -527,6 +527,9 @@
               <a href="${esc(c.product_url || "#")}" target="_blank" rel="noopener">${product.source === "aliexpress" ? "AliExpress" : "Amazon"}</a>
               ${c.website_product_url ? ` · <a href="${esc(c.website_product_url)}" target="_blank" rel="noopener">kaymio.com</a>` : ""}
               ${c.pinterest_pin_url ? ` · <a href="${esc(c.pinterest_pin_url)}" target="_blank" rel="noopener">Pinterest</a>` : ""}
+              ${c.instagram_reel_id ? ` · 🎬 Reel ${esc(c.instagram_reel_id)}` : ""}
+              ${c.pinterest_video_pin_url ? ` · <a href="${esc(c.pinterest_video_pin_url)}" target="_blank" rel="noopener">Pinterest video</a>` : ""}
+              ${(c.content || {}).use_ai_video && !c.instagram_reel_id ? ` · <span class="badge">AI video</span>` : ""}
               ${c.error ? `<div class="meta err" style="color:#fca5a5;">${esc(c.error)}</div>` : ""}
             </td>
             <td><span class="badge ${esc(c.status)}">${esc(c.status.replace("_", " "))}</span></td>

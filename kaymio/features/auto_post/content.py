@@ -50,6 +50,8 @@ class AutoPostContent:
     discovery: Dict[str, Any] = field(default_factory=dict)
     # Set from the "Use AI image" toggle on the Telegram approval message (off by default).
     use_ai_image: bool = False
+    # Set from the "Generate AI video" toggle: adds an Instagram Reel + Pinterest video pin.
+    use_ai_video: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

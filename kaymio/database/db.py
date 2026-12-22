@@ -123,7 +123,13 @@ def init_db() -> None:
         "affiliate_link": "TEXT",
     })
     _ensure_columns("scheduled_task_settings", {"every_days": "INT", "weekdays": "VARCHAR(32)"})
-    _ensure_columns("auto_post_candidates", {"ai_image_path": "TEXT", "pinterest_pin_url": "TEXT"})
+    _ensure_columns("auto_post_candidates", {
+        "ai_image_path": "TEXT",
+        "pinterest_pin_url": "TEXT",
+        "ai_video_path": "TEXT",
+        "instagram_reel_id": "VARCHAR(191)",
+        "pinterest_video_pin_url": "TEXT",
+    })
     # wc_product_id was originally NOT NULL; Amazon-sourced rows leave it
     # NULL, so a pre-existing table needs the constraint relaxed.
     _ensure_nullable("collection_products", "wc_product_id", "INT")

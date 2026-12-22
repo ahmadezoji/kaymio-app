@@ -38,6 +38,10 @@ def save_generated_image(bytes_data: bytes, suffix: str = ".png") -> str:
     return store_media(bytes_data, GENERATED_DIR, suffix)
 
 
+def save_generated_video(bytes_data: bytes, suffix: str = ".mp4") -> str:
+    return store_media(bytes_data, VIDEOS_DIR, suffix)
+
+
 def load_media(relative_path: str) -> Optional[bytes]:
     """Bytes of a stored file, or None if the path is empty, outside storage or missing."""
     if not relative_path:
