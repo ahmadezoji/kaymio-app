@@ -52,6 +52,8 @@ class AutoPostContent:
     use_ai_image: bool = False
     # Set from the "Generate AI video" toggle: adds an Instagram Reel + Pinterest video pin.
     use_ai_video: bool = False
+    # AI creative brief for the video (audience, problem, storyboard, on-screen texts); made on publish.
+    video_concept: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

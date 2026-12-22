@@ -26,6 +26,7 @@ from kaymio.database.auto_post import (
 from kaymio.database.instagram_state import register_media_reply_route
 from kaymio.features.auto_post import config
 from kaymio.features.auto_post.content import AutoPostContent
+from kaymio.features.auto_post.video_concept import build_video_concept, build_video_prompt
 from kaymio.integrations.amazon.amazon_crawler import AmazonProduct
 from kaymio.integrations.instagram.instagram_api_helper import (
     get_latest_instagram_media_id,
@@ -45,6 +46,7 @@ from kaymio.utils.media_storage import (
     save_generated_video,
 )
 from kaymio.utils import gemini_omni_video
+from kaymio.utils.video_text_overlay import add_text_overlays
 from kaymio.utils.openai_helper import edit_image, generate_product_scene_concept, generate_youtube_metadata
 from kaymio.wordpress.wordpress_api_helper import (
     create_woocommerce_product,
@@ -311,45 +313,52 @@ def _publish_video_steps(
     update_candidate(candidate_id, ai_video_path=None)
 
 
-def build_ai_video_prompt(product: AmazonProduct, content: AutoPostContent) -> str:
-    """Configured creative direction plus what makes this product worth watching."""
-    discovery = content.discovery or {}
-    details = [f"Product: {content.title}."]
-    if discovery.get("problem"):
-        details.append(f"Show the problem it solves: {discovery['problem']}.")
-    if discovery.get("hook"):
-        details.append(f"Hook / opening idea: {discovery['hook']}.")
-    elif product.bullets:
-        details.append(f"Key benefit to show: {product.bullets[0][:200]}.")
-    if content.ai_image_concept:
-        details.append(f"Setting idea: {content.ai_image_concept[:300]}.")
-    return f"{config.AI_VIDEO_PROMPT}\n" + " ".join(details)
+def ensure_video_concept(candidate_id: int) -> Dict[str, Any]:
+    """The stored creative brief, or a new one (saved on the candidate so retries reuse it)."""
+    candidate = get_candidate(candidate_id) or {}
+    content = dict(candidate.get("content") or {})
+    if content.get("video_concept"):
+        return content["video_concept"]
+    concept = build_video_concept(
+        AmazonProduct.from_dict(candidate["product_data"]),
+        AutoPostContent.from_dict(content),
+        config.AI_VIDEO_SECONDS,
+    )
+    content["video_concept"] = concept
+    update_candidate(candidate_id, content=content)
+    return concept
 
 
-def generate_ai_video(product: AmazonProduct, content: AutoPostContent) -> bytes:
-    """Vertical product video from the primary (original) photo with the configured model.
+def generate_ai_video(product: AmazonProduct, content: AutoPostContent, concept: Dict[str, Any]) -> bytes:
+    """Vertical product ad from the primary (original) photo, driven by the creative brief.
 
     The original photo is used rather than the AI image: it shows the real product,
-    and video models refuse reference images that contain people.
+    and video models refuse reference images that contain people. Headline texts are
+    drawn afterwards by the app, so they are always spelled correctly.
     """
     if not content.image_urls:
         raise RuntimeError("Product has no image to generate the AI video from.")
     hero = download_image_bytes(content.image_urls[0])
     logger.info("Auto-post: generating a %ss %s video with %s for %s",
                 config.AI_VIDEO_SECONDS, config.AI_VIDEO_RESOLUTION, config.AI_VIDEO_MODEL, product.asin)
-    prompt = (
-        f"{build_ai_video_prompt(product, content)}\n"
-        "The product must stay exactly the same real item as in the image: same shape, colors, "
-        "materials and details. Do not redesign it."
-    )
-    return gemini_omni_video.generate_video(
-        prompt=prompt,
+    video = gemini_omni_video.generate_video(
+        prompt=build_video_prompt(
+            concept, title=content.title, seconds=config.AI_VIDEO_SECONDS, creative_direction=config.AI_VIDEO_PROMPT
+        ),
         image=hero,
         duration_seconds=config.AI_VIDEO_SECONDS,
         aspect_ratio="9:16",
         resolution=config.AI_VIDEO_RESOLUTION,
         model=config.AI_VIDEO_MODEL,
     )
+    if config.AI_VIDEO_TEXT_OVERLAY:
+        video = add_text_overlays(
+            video,
+            hook_text=concept.get("hook_text", ""),
+            end_text=concept.get("end_text", ""),
+            cta_text=concept.get("cta_text", ""),
+        )
+    return video
 
 
 def _ensure_ai_video(
@@ -361,7 +370,7 @@ def _ensure_ai_video(
     """Storage path of the video: the stored one on retries, otherwise a freshly generated one."""
     if stored_path and load_media(stored_path) is not None:
         return stored_path
-    video = generate_ai_video(product, content)
+    video = generate_ai_video(product, content, ensure_video_concept(candidate_id))
     path = save_generated_video(video)
     update_candidate(candidate_id, ai_video_path=path)
     logger.info("Auto-post: generated AI video for %s with %s", product.asin, config.AI_VIDEO_MODEL)

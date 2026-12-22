@@ -96,14 +96,15 @@ AI_VIDEO_MODEL = (
 AI_VIDEO_SECONDS = int(os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_SECONDS", "") or 8)
 # 360p, 720p (default), 1080p or 4k (the last two are upscaled).
 AI_VIDEO_RESOLUTION = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_RESOLUTION", "").strip() or "720p"
+# Visual style only; the story (problem -> solution -> payoff) comes from the AI video concept.
 DEFAULT_AI_VIDEO_PROMPT = (
-    "Vertical 9:16 short-form product ad for Instagram Reels and Pinterest. Start on the exact product "
-    "from the reference image, then show it in a bright, realistic setting and in real use (hands only, "
-    "no faces) so the main benefit is obvious within the first 2 seconds. Smooth, dynamic camera moves "
-    "(slow push-in, orbit, close-up on details), premium commercial lighting, upbeat pacing. "
-    "End on a clean hero shot of the product. No on-screen text, subtitles, logos or watermarks."
+    "Style: realistic, premium commercial look, bright natural lighting, smooth dynamic camera moves "
+    "(push-in, orbit, close-ups on the key detail), fast upbeat pacing with a clear cut between shots. "
+    "People appear only as hands, arms or from behind, never faces."
 )
 AI_VIDEO_PROMPT = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_PROMPT", "").strip() or DEFAULT_AI_VIDEO_PROMPT
 # The AI video is also uploaded as a YouTube Short (needs the YouTube account connected in the app).
 YOUTUBE_SHORTS_ENABLED = os.getenv("INSTAGRAM_AUTO_POST_YOUTUBE_SHORTS_ENABLED", "1").lower() in TRUTHY_VALUES
 YOUTUBE_PRIVACY_STATUS = os.getenv("INSTAGRAM_AUTO_POST_YOUTUBE_PRIVACY", "").strip() or "public"
+# Headline texts drawn on the AI video by the app (opening hook + closing benefit + "comment" CTA).
+AI_VIDEO_TEXT_OVERLAY = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_TEXT_OVERLAY", "1").lower() in TRUTHY_VALUES

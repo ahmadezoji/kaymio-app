@@ -27,7 +27,8 @@ from kaymio.database.auto_post import (
 )
 from kaymio.features.auto_post import config
 from kaymio.integrations.amazon.amazon_crawler import AmazonProduct
-from kaymio.features.auto_post.publisher import publish_candidate
+from kaymio.features.auto_post.publisher import ensure_video_concept, publish_candidate
+from kaymio.features.auto_post.video_concept import describe_concept
 from kaymio.integrations.telegram import (
     CallbackQuery,
     InlineButton,
@@ -247,9 +248,15 @@ def start_publish(candidate_id: int, *, allow_from_failed: bool = False) -> Opti
 def _publish_and_report(candidate_id: int, reply_to_message_id: Optional[int]) -> None:
     candidate = get_candidate(candidate_id) or {}
     if config.AI_VIDEO_ENABLED and _uses_ai_video(candidate) and not candidate.get("instagram_reel_id"):
+        try:
+            concept_text = describe_concept(ensure_video_concept(candidate_id))
+        except Exception:
+            logger.exception("Could not prepare the video concept for #%s", candidate_id)
+            concept_text = ""
         notify(
             f"🎬 #{candidate_id}: the AI video ({html.escape(config.AI_VIDEO_MODEL)}) takes a few minutes; "
-            "the Reel, video pin and YouTube Short follow the normal post.",
+            "the Reel, video pin and YouTube Short follow the normal post."
+            + (f"\n\n<b>Video concept</b>\n{html.escape(concept_text)}" if concept_text else ""),
             reply_to_message_id=reply_to_message_id,
         )
     try:
