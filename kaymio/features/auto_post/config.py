@@ -84,12 +84,17 @@ def split_source_urls(raw: str) -> List[str]:
 # is ticked. Published as an Instagram Reel and a Pinterest video pin, in addition
 # to the carousel and image pin. The original product photo is the first frame.
 AI_VIDEO_ENABLED = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_ENABLED", "1").lower() in TRUTHY_VALUES
-# Any model from the app's video list: sora-2 (default), sora-2-pro (sharper, several
-# times the price) or a Gemini Veo model such as veo-3.1-generate-preview.
-AI_VIDEO_MODEL = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL", "").strip() or "sora-2"
-# Sora accepts 4, 8 or 12 seconds (other values snap to the nearest one).
+# A Google Veo model (needs GOOGLE_API_KEY). Defaults to GEMINI_VIDEO_MODEL, else
+# veo-3.1-generate-preview. OpenAI Sora is gone (its API shut down on 2026-09-24);
+# an unknown or retired model name falls back to the first Veo model.
+AI_VIDEO_MODEL = (
+    os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL", "").strip()
+    or os.getenv("GEMINI_VIDEO_MODEL", "").strip()
+    or "veo-3.1-generate-preview"
+)
+# Veo accepts 4, 6 or 8 seconds (other values snap to the nearest one).
 AI_VIDEO_SECONDS = int(os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_SECONDS", "") or 8)
-# 720p for sora-2; 1080p needs sora-2-pro (or Veo).
+# 720p or 1080p (Veo allows 1080p only for 8-second videos).
 AI_VIDEO_RESOLUTION = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_RESOLUTION", "").strip() or "720p"
 DEFAULT_AI_VIDEO_PROMPT = (
     "Vertical 9:16 short-form product ad for Instagram Reels and Pinterest. Start on the exact product "

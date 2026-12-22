@@ -56,6 +56,8 @@ from kaymio.wordpress.wordpress_api_helper import (
 
 logger = logging.getLogger(__name__)
 
+VEO_ALLOWED_SECONDS = (4, 6, 8)
+
 
 def publish_candidate(candidate_id: int) -> Dict[str, Any]:
     """Run every publish step for a candidate already marked ``publishing``.
@@ -340,13 +342,19 @@ def generate_ai_video(product: AmazonProduct, content: AutoPostContent) -> bytes
     provider, model = resolve_video_generation_choice(config.AI_VIDEO_MODEL)
     if not provider:
         raise RuntimeError(f"Unknown video model {config.AI_VIDEO_MODEL!r}; set INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL.")
-    generate = generate_video_with_openai if provider == "openai" else generate_video_with_gemini
+    if provider == "openai":
+        generate, seconds, resolution = generate_video_with_openai, config.AI_VIDEO_SECONDS, config.AI_VIDEO_RESOLUTION
+    else:
+        generate = generate_video_with_gemini
+        seconds = min(VEO_ALLOWED_SECONDS, key=lambda allowed: abs(allowed - config.AI_VIDEO_SECONDS))
+        resolution = config.AI_VIDEO_RESOLUTION if seconds == 8 else "720p"
+    logger.info("Auto-post: generating a %ss %s video with %s for %s", seconds, resolution, model, product.asin)
     return generate(
         prompt=build_ai_video_prompt(product, content),
         image=hero,
-        duration_seconds=config.AI_VIDEO_SECONDS,
+        duration_seconds=seconds,
         aspect_ratio="9:16",
-        resolution=config.AI_VIDEO_RESOLUTION,
+        resolution=resolution,
         model=model,
         context=f"{content.title}. {_summary(product)}"[:600],
     )

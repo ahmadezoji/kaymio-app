@@ -7,10 +7,9 @@ from typing import Dict, List, Tuple
 DEFAULT_GEMINI_VIDEO_MODELS = [
     os.getenv("GEMINI_VIDEO_MODEL", "veo-3.1-generate-preview"),
 ]
-DEFAULT_OPENAI_VIDEO_MODELS = [
-    "sora-2",
-    "sora-2-pro",
-]
+# OpenAI shut down the Sora 2 Videos API (/v1/videos) on 2026-09-24, so no OpenAI
+# video model is offered by default. OPENAI_VIDEO_MODEL(S) can still add one.
+DEFAULT_OPENAI_VIDEO_MODELS: List[str] = []
 OPENAI_VIDEO_ALLOWED_SECONDS = (4, 8, 12)
 
 
@@ -34,7 +33,7 @@ def get_openai_video_models() -> List[str]:
     configured = os.getenv("OPENAI_VIDEO_MODELS", "")
     return _normalize_model_list(
         configured,
-        [os.getenv("OPENAI_VIDEO_MODEL", DEFAULT_OPENAI_VIDEO_MODELS[0]), *DEFAULT_OPENAI_VIDEO_MODELS],
+        [os.getenv("OPENAI_VIDEO_MODEL", ""), *DEFAULT_OPENAI_VIDEO_MODELS],
     )
 
 
