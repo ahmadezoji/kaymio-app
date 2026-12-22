@@ -44,10 +44,8 @@ from kaymio.utils.media_storage import (
     save_generated_image,
     save_generated_video,
 )
-from kaymio.utils.gemeni_api_helper import generate_video_from_image as generate_video_with_gemini
+from kaymio.utils import gemini_omni_video
 from kaymio.utils.openai_helper import edit_image, generate_product_scene_concept, generate_youtube_metadata
-from kaymio.utils.openai_helper import generate_video_from_image as generate_video_with_openai
-from kaymio.utils.video_generation_config import resolve_video_generation_choice
 from kaymio.wordpress.wordpress_api_helper import (
     create_woocommerce_product,
     ensure_woocommerce_category,
@@ -55,8 +53,6 @@ from kaymio.wordpress.wordpress_api_helper import (
 )
 
 logger = logging.getLogger(__name__)
-
-VEO_ALLOWED_SECONDS = (4, 6, 8)
 
 
 def publish_candidate(candidate_id: int) -> Dict[str, Any]:
@@ -339,24 +335,20 @@ def generate_ai_video(product: AmazonProduct, content: AutoPostContent) -> bytes
     if not content.image_urls:
         raise RuntimeError("Product has no image to generate the AI video from.")
     hero = download_image_bytes(content.image_urls[0])
-    provider, model = resolve_video_generation_choice(config.AI_VIDEO_MODEL)
-    if not provider:
-        raise RuntimeError(f"Unknown video model {config.AI_VIDEO_MODEL!r}; set INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL.")
-    if provider == "openai":
-        generate, seconds, resolution = generate_video_with_openai, config.AI_VIDEO_SECONDS, config.AI_VIDEO_RESOLUTION
-    else:
-        generate = generate_video_with_gemini
-        seconds = min(VEO_ALLOWED_SECONDS, key=lambda allowed: abs(allowed - config.AI_VIDEO_SECONDS))
-        resolution = config.AI_VIDEO_RESOLUTION if seconds == 8 else "720p"
-    logger.info("Auto-post: generating a %ss %s video with %s for %s", seconds, resolution, model, product.asin)
-    return generate(
-        prompt=build_ai_video_prompt(product, content),
+    logger.info("Auto-post: generating a %ss %s video with %s for %s",
+                config.AI_VIDEO_SECONDS, config.AI_VIDEO_RESOLUTION, config.AI_VIDEO_MODEL, product.asin)
+    prompt = (
+        f"{build_ai_video_prompt(product, content)}\n"
+        "The product must stay exactly the same real item as in the image: same shape, colors, "
+        "materials and details. Do not redesign it."
+    )
+    return gemini_omni_video.generate_video(
+        prompt=prompt,
         image=hero,
-        duration_seconds=seconds,
+        duration_seconds=config.AI_VIDEO_SECONDS,
         aspect_ratio="9:16",
-        resolution=resolution,
-        model=model,
-        context=f"{content.title}. {_summary(product)}"[:600],
+        resolution=config.AI_VIDEO_RESOLUTION,
+        model=config.AI_VIDEO_MODEL,
     )
 
 

@@ -84,17 +84,17 @@ def split_source_urls(raw: str) -> List[str]:
 # is ticked. Published as an Instagram Reel and a Pinterest video pin, in addition
 # to the carousel and image pin. The original product photo is the first frame.
 AI_VIDEO_ENABLED = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_ENABLED", "1").lower() in TRUTHY_VALUES
-# A Google Veo model (needs GOOGLE_API_KEY). Defaults to GEMINI_VIDEO_MODEL, else
-# veo-3.1-generate-preview. OpenAI Sora is gone (its API shut down on 2026-09-24);
-# an unknown or retired model name falls back to the first Veo model.
+# Google Gemini Omni Flash (needs GOOGLE_API_KEY with AI Studio credits). OpenAI Sora
+# (API shut down 2026-09-24) and Veo 3.1 Preview in the Gemini API (shut down
+# 2026-10-22) are gone, so any other name (e.g. an old "sora-2") falls back to it.
+DEFAULT_AI_VIDEO_MODEL = "gemini-omni-1.2-flash"
+_configured_video_model = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL", "").strip()
 AI_VIDEO_MODEL = (
-    os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_MODEL", "").strip()
-    or os.getenv("GEMINI_VIDEO_MODEL", "").strip()
-    or "veo-3.1-generate-preview"
+    _configured_video_model if _configured_video_model.startswith("gemini-omni") else DEFAULT_AI_VIDEO_MODEL
 )
-# Veo accepts 4, 6 or 8 seconds (other values snap to the nearest one).
+# Omni Flash makes 3-15 second videos (about $0.07 per second at 720p).
 AI_VIDEO_SECONDS = int(os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_SECONDS", "") or 8)
-# 720p or 1080p (Veo allows 1080p only for 8-second videos).
+# 360p, 720p (default), 1080p or 4k (the last two are upscaled).
 AI_VIDEO_RESOLUTION = os.getenv("INSTAGRAM_AUTO_POST_AI_VIDEO_RESOLUTION", "").strip() or "720p"
 DEFAULT_AI_VIDEO_PROMPT = (
     "Vertical 9:16 short-form product ad for Instagram Reels and Pinterest. Start on the exact product "
